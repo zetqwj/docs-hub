@@ -1,0 +1,171 @@
+"""SYSTEM_MAP.md generator and future VectorIndexAdapter protocol stub."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from docs_gateway.core.frontmatter import serialize_frontmatter
+from docs_gateway.core.registry import ProjectRecord, ProjectRegistry
+from docs_gateway.core.storage import Document, StorageCore
+
+
+class VectorIndexAdapter(Protocol):
+    """Protocol stub for future incremental semantic embedding adapters."""
+
+    def upsert(self, rel_path: str, text: str, meta: dict[str, Any]) -> None:
+        ...
+
+    def delete(self, rel_path: str) -> None:
+        ...
+
+    def semantic_search(
+        self, query: str, *, top_k: int = 10, filters: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        ...
+
+
+class NullVectorIndexAdapter:
+    """No-op default implementation until semantic indexing is enabled."""
+
+    def upsert(self, rel_path: str, text: str, meta: dict[str, Any]) -> None:
+        return None
+
+    def delete(self, rel_path: str) -> None:
+        return None
+
+    def semantic_search(
+        self, query: str, *, top_k: int = 10, filters: dict[str, Any] | None = None
+    ) -> list[dict[str, Any]]:
+        return []
+
+
+def _collect_dependency_sections(
+    projects: list[ProjectRecord], hidden_slugs: set[str]
+) -> tuple[list[str], list[str]]:
+    visible_slugs = {r.project for r in projects}
+    dep_map: dict[str, list[str]] = {}
+    collab_flows: list[tuple[str, str, bool]] = []
+    for rec in projects:
+        for dep in rec.depends_on:
+            if dep in hidden_slugs:
+                continue
+            dep_map.setdefault(dep, []).append(rec.project)
+            if dep in visible_slugs:
+                collab_flows.append((dep, rec.project, rec.parent_project == dep))
+    collab_flows.sort(key=lambda item: (item[0], item[1]))
+    flow_lines = [
+        f"- `{up}` ──▶ `{down}`" + (" (parent_project)" if is_parent else "")
+        for up, down, is_parent in collab_flows
+    ] or ["- (none)"]
+    dep_lines = [f"- `{dep}` <- {', '.join(sorted(dep_map[dep]))}" for dep in sorted(dep_map)] or ["- (none)"]
+    return flow_lines, dep_lines
+
+
+def build_filtered_graph_payload(
+    all_recs: list[ProjectRecord],
+    visible: list[ProjectRecord],
+    readable: set[str],
+    *,
+    filter_project: str | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[dict[str, str]]]:
+    """Filter project metadata and edges against caller-readable projects."""
+    hidden = {r.project for r in all_recs} - readable
+    allowed = {r.project for r in visible}
+    projects: list[dict[str, Any]] = []
+    parent_edges: list[dict[str, str]] = []
+    depends_edges: list[dict[str, str]] = []
+    for rec in visible:
+        item = rec.to_dict()
+        if rec.parent_project and rec.parent_project in hidden:
+            item["parent_project"] = None
+        deps = [d for d in rec.depends_on if d not in hidden]
+        item["depends_on"] = deps
+        if "allow_read_from" in item:
+            allow_from = [u for u in rec.allow_read_from if u in readable]
+            if allow_from:
+                item["allow_read_from"] = allow_from
+            else:
+                item.pop("allow_read_from", None)
+        projects.append(item)
+        if rec.parent_project and rec.parent_project not in hidden and (filter_project or rec.parent_project in allowed):
+            parent_edges.append({"parent": rec.parent_project, "child": rec.project})
+        for dep in deps:
+            depends_edges.append({"project": rec.project, "depends_on": dep})
+    return projects, parent_edges, depends_edges
+
+
+def render_system_map_markdown(registry: ProjectRegistry) -> str:
+    """Render public _shared/SYSTEM_MAP.md excluding isolated/full_isolated projects."""
+    all_recs = registry.all_projects()
+    hidden_slugs = {r.project for r in all_recs if r.visibility in ("isolated", "full_isolated")}
+    projects = [r for r in all_recs if r.project not in hidden_slugs]
+    by_parent: dict[str | None, list[ProjectRecord]] = {}
+    for rec in projects:
+        effective_parent = None if rec.parent_project in hidden_slugs else rec.parent_project
+        by_parent.setdefault(effective_parent, []).append(rec)
+
+    tree_lines: list[str] = []
+
+    def _render_branch(parent: str | None, depth: int) -> None:
+        for rec in sorted(by_parent.get(parent, []), key=lambda r: r.project):
+            indent = "  " * depth
+            lead_note = f" · lead={rec.lead_bot}" if rec.lead_bot else ""
+            tree_lines.append(
+                f"{indent}- `{rec.project}` ({rec.tier} / {rec.owner_scope} / {rec.lifecycle} / {rec.visibility}{lead_note})"
+            )
+            _render_branch(rec.project, depth + 1)
+
+    _render_branch(None, 0)
+    flow_lines, dep_lines = _collect_dependency_sections(projects, hidden_slugs)
+
+    lines = [
+        "# SYSTEM_MAP (Auto-Generated)",
+        "",
+        "> [AUTO-GENERATED by Docs Gateway — manual edit blocked (403)]",
+        "",
+        "## Multi-Level Project DAG",
+        *(tree_lines or ["- (no registered projects)"]),
+        "",
+        "## 선후 협업 흐름 (`depends_on`)",
+        *flow_lines,
+        "",
+        "## Infrastructure & Dependency Impact Map",
+        *dep_lines,
+    ]
+
+    lines.extend(
+        [
+            "",
+            "## Ownership Table",
+            "| Project | Tier | Owner Scope | Group | Parent | Visibility | Lifecycle | Root |",
+            "|---|---|---|---|---|---|---|---|",
+        ]
+    )
+    for rec in projects:
+        effective_parent = None if rec.parent_project in hidden_slugs else rec.parent_project
+        lines.append(
+            f"| `{rec.project}` | {rec.tier} | {rec.owner_scope} | {rec.project_group or '-'} | "
+            f"{effective_parent or '-'} | {rec.visibility} | {rec.lifecycle} | `{rec.normalized_root()}` |"
+        )
+
+    meta = {
+        "schema_version": "docs-hub.v1",
+        "project": "global",
+        "owner_scope": "system",
+        "tier": "infra",
+        "doc_type": "system_map",
+        "lifecycle": "active",
+        "source_mode": "native",
+        "generated_by": "docs-gateway",
+        "canonical_ref": "wiki://_shared/SYSTEM_MAP",
+    }
+    return serialize_frontmatter(meta, "\n".join(lines) + "\n")
+
+
+def write_system_map(storage: StorageCore, registry: ProjectRegistry) -> Document:
+    raw = render_system_map_markdown(registry)
+    return storage.write_text(
+        "_shared/SYSTEM_MAP.md",
+        raw,
+        commit_message="system_map: regenerate _shared/SYSTEM_MAP.md",
+    )

@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Runtime data & secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.token
+*.pem
+*.key
+data/
+examples/data/
+deploy/compose/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Workspace pointers
+.docs-hub.json
+
+# OS / Editor
+.DS_Store
+._*
+Thumbs.db
+.vscode/
+.idea/
+
+# Private service state and deployment overrides
+**/.env.local
+**/secrets/
+**/state/
+**/tokens.json
+**/projects.json
+**/*.sqlite*
+**/*.log
+**/*.p12
+**/*.pfx
+**/compose.override.*
+**/*.local.yaml
+*.bak

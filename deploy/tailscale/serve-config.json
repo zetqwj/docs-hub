@@ -1,0 +1,25 @@
+{
+  "TCP": {
+    "443": {
+      "HTTPS": true
+    }
+  },
+  "Web": {
+    "${TS_CERT_DOMAIN}:443": {
+      "Handlers": {
+        "/": {
+          "Proxy": "http://127.0.0.1:6806"
+        },
+        "/approve": {
+          "Proxy": "http://127.0.0.1:8781/approve"
+        },
+        "/dash": {
+          "Proxy": "http://127.0.0.1:8781/dash"
+        }
+      }
+    }
+  },
+  "AllowFunnel": {
+    "${TS_CERT_DOMAIN}:443": false
+  }
+}

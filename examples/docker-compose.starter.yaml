@@ -1,0 +1,122 @@
+# Docs Hub — Self-Contained Local / Self-Hosted Starter Compose
+#
+# Quick start (Gateway only):
+#   docker compose -f examples/docker-compose.starter.yaml up -d --build
+#
+# With optional Track B SiYuan mirror:
+#   docker compose -f examples/docker-compose.starter.yaml --profile siyuan up -d
+#
+# With optional Adaptive Retrieval (Qdrant + TEI bge-m3 + bge-reranker-v2-m3):
+#   SEMANTIC_ENABLED=true docker compose -f examples/docker-compose.starter.yaml --profile semantic up -d
+#
+# WARNING: Never bind :8780 or :8781 to public internet interfaces without a private mesh (Tailscale) + ACLs.
+
+services:
+  docs-gateway:
+    build:
+      context: ../gateway
+      dockerfile: Dockerfile
+    image: docs-hub-gateway:0.1.0
+    user: "${GATEWAY_UID:-10001}:${GATEWAY_GID:-10001}"
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8780:8780"
+      - "127.0.0.1:8781:8781"
+    environment:
+      TZ: "${TZ:-UTC}"
+      HOME: "/data/state"
+      DOCS_ROOT: "/data/docs"
+      STATE_DIR: "/data/state"
+      INBOX_ROOT: "/data/inbox"
+      API_HOST: "0.0.0.0"
+      API_PORT: "8780"
+      OWNER_UI_HOST: "0.0.0.0"
+      OWNER_UI_PORT: "8781"
+      CURATOR_BOT_PRINCIPALS: "${CURATOR_BOT_PRINCIPALS:-bot:curator}"
+      APPROVAL_BASE_URL: "${APPROVAL_BASE_URL:-http://127.0.0.1:8781}"
+      OWNER_TAILSCALE_LOGINS: "${OWNER_TAILSCALE_LOGINS:-owner@example.com}"
+      SIYUAN_TOKEN: "${SIYUAN_TOKEN:-}"
+      SIYUAN_ENABLED: "${SIYUAN_ENABLED:-false}"
+      SIYUAN_URL: "${SIYUAN_URL:-http://siyuan:6806}"
+      SIYUAN_PRIVATE_POLL_SECONDS: "${SIYUAN_PRIVATE_POLL_SECONDS:-7}"
+      SEMANTIC_ENABLED: "${SEMANTIC_ENABLED:-false}"
+      QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+      EMBED_URL: "${EMBED_URL:-http://embed-bge-m3:80}"
+      RERANK_URL: "${RERANK_URL:-http://rerank-bge-v2-m3:80}"
+      QDRANT_COLLECTION: "${QDRANT_COLLECTION:-docs_hub_wiki_v1}"
+    volumes:
+      - ./data/docs:/data/docs
+      - ./data/state:/data/state
+      - ./data/inbox:/data/inbox:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - docs-hub-net
+
+  siyuan:
+    profiles: ["siyuan"]
+    image: b3log/siyuan:v3.8.12
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6806:6806"
+    environment:
+      TZ: "${TZ:-UTC}"
+      SIYUAN_WORKSPACE: "/siyuan/workspace"
+    command:
+      - "--workspace=/siyuan/workspace"
+      - "--port=6806"
+      - "--accessAuthCode=${SIYUAN_AUTH_CODE:-change-me-before-use}"
+    volumes:
+      - siyuan-workspace:/siyuan/workspace
+    networks:
+      - docs-hub-net
+
+  qdrant:
+    profiles: ["semantic"]
+    image: qdrant/qdrant:v1.13.4
+    restart: unless-stopped
+    volumes:
+      - qdrant-storage:/qdrant/storage
+    networks:
+      - docs-hub-net
+
+  embed-bge-m3:
+    profiles: ["semantic"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "BAAI/bge-m3"
+      - "--max-client-batch-size"
+      - "8"
+    volumes:
+      - tei-cache:/data
+    networks:
+      - docs-hub-net
+
+  rerank-bge-v2-m3:
+    profiles: ["semantic"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.6
+    restart: unless-stopped
+    command:
+      - "--model-id"
+      - "BAAI/bge-reranker-v2-m3"
+      - "--max-client-batch-size"
+      - "16"
+    volumes:
+      - tei-cache:/data
+    networks:
+      - docs-hub-net
+
+networks:
+  docs-hub-net:
+    driver: bridge
+
+volumes:
+  siyuan-workspace:
+  qdrant-storage:
+  tei-cache:

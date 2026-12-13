@@ -1,0 +1,11 @@
+{
+  "schema_version": "docs-hub-tokens.v1",
+  "tokens": [
+    {
+      "principal_id": "project:project-alpha",
+      "project": "project-alpha",
+      "tier": "project",
+      "token_sha256": "REPLACE_WITH_SHA256_HEX"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": "docs-hub-registry.v1",
+  "projects": [
+    {
+      "project": "project-alpha",
+      "root_path": "projects/project-alpha",
+      "visibility": "shared",
+      "overview": "README.md",
+      "inbox_nas_path": "nas-inbox://project-alpha"
+    },
+    {
+      "project": "project-beta",
+      "root_path": "projects/project-beta",
+      "visibility": "shared",
+      "overview": "pages/home.md"
+    },
+    {
+      "project": "demo-private",
+      "root_path": "projects/demo-private",
+      "visibility": "full_isolated"
+    }
+  ]
+}

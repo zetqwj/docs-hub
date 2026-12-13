@@ -1,0 +1,138 @@
+// Additive Tailscale ACL Patch for Dedicated Sidecar Node `docs-hub`
+//
+// SECURITY INVARIANTS:
+//   - Owner devices (`owner-laptop`, `owner-phone-1`, `owner-phone-2`) -> `docs-hub:443` ONLY.
+//   - Agent hosts (`workstation-a`, `runtime-node-a`, `bot-node-a`) -> `docs-hub:8780` ONLY.
+//   - ZERO `docs-hub:*` wildcards and ZERO port ranges.
+//   - `docs-hub` MUST NOT initiate outbound connections to any other tailnet host.
+//   - `AllowFunnel` is disabled in `serve-config.json`; never add funnel nodeAttrs.
+//   - Replace `100.X.Y.*` / `fd7a:115c:a1e0::XXXX` placeholders with your observed node addresses.
+{
+	"hosts": {
+		"docs-hub":       "100.X.Y.Z",
+		"docs-hub-v6":    "fd7a:115c:a1e0::XXXX",
+
+		// Owner interactive devices
+		"owner-laptop":   "100.X.Y.M",
+		"owner-phone-1":  "100.X.Y.I",
+		"owner-phone-2":  "100.X.Y.A",
+
+		// Agent runtime hosts
+		"workstation-a":  "100.X.Y.S",
+		"runtime-node-a": "100.X.Y.N",
+		"bot-node-a":     "100.X.Y.B",
+	},
+
+	"acls": [
+		// Rule D1: Owner interactive devices -> `docs-hub` HTTPS :443 ONLY
+		// Serves SiYuan (`/`), Passkey approval UI (`/approve`), and owner dashboard (`/dash`).
+		{
+			"action": "accept",
+			"proto":  "tcp",
+			"src":    ["owner-laptop", "owner-phone-1", "owner-phone-2"],
+			"dst":    ["docs-hub:443", "docs-hub-v6:443"],
+		},
+
+		// Rule D2: Agent runtime hosts -> `docs-hub` Docs Gateway API :8780 ONLY
+		// Strictly isolated from :443 (SiYuan + Passkey UI), :6806, :8781, :22, :445.
+		{
+			"action": "accept",
+			"proto":  "tcp",
+			"src":    ["workstation-a", "runtime-node-a", "bot-node-a"],
+			"dst":    ["docs-hub:8780", "docs-hub-v6:8780"],
+		},
+	],
+
+	"tests": [
+		// Owner devices: allowed ONLY on :443, denied on agent API & internal/OS ports
+		{
+			"src":    "owner-laptop",
+			"proto":  "tcp",
+			"accept": ["docs-hub:443", "docs-hub-v6:443"],
+			"deny":   [
+				"docs-hub:8780",
+				"docs-hub:6806",
+				"docs-hub:8781",
+				"docs-hub:22",
+				"docs-hub:445",
+			],
+		},
+		{
+			"src":    "owner-phone-1",
+			"proto":  "tcp",
+			"accept": ["docs-hub:443", "docs-hub-v6:443"],
+			"deny":   ["docs-hub:8780", "docs-hub:6806", "docs-hub:8781", "docs-hub:22", "docs-hub:445"],
+		},
+		{
+			"src":    "owner-phone-2",
+			"proto":  "tcp",
+			"accept": ["docs-hub:443", "docs-hub-v6:443"],
+			"deny":   ["docs-hub:8780", "docs-hub:6806", "docs-hub:8781", "docs-hub:22", "docs-hub:445"],
+		},
+
+		// Agent hosts: allowed ONLY on :8780; MUST be denied :443, :6806, :8781, :22, :445
+		{
+			"src":    "workstation-a",
+			"proto":  "tcp",
+			"accept": ["docs-hub:8780", "docs-hub-v6:8780"],
+			"deny":   [
+				"docs-hub:443",
+				"docs-hub-v6:443",
+				"docs-hub:6806",
+				"docs-hub:8781",
+				"docs-hub:22",
+				"docs-hub:445",
+			],
+		},
+		{
+			"src":    "runtime-node-a",
+			"proto":  "tcp",
+			"accept": ["docs-hub:8780", "docs-hub-v6:8780"],
+			"deny":   [
+				"docs-hub:443",
+				"docs-hub-v6:443",
+				"docs-hub:6806",
+				"docs-hub:8781",
+				"docs-hub:22",
+				"docs-hub:445",
+			],
+		},
+		{
+			"src":    "bot-node-a",
+			"proto":  "tcp",
+			"accept": ["docs-hub:8780", "docs-hub-v6:8780"],
+			"deny":   [
+				"docs-hub:443",
+				"docs-hub-v6:443",
+				"docs-hub:6806",
+				"docs-hub:8781",
+				"docs-hub:22",
+				"docs-hub:445",
+			],
+		},
+
+		// Sidecar outbound isolation: `docs-hub` CANNOT initiate connections to other hosts
+		{
+			"src":   "docs-hub",
+			"proto": "tcp",
+			"deny":  [
+				"workstation-a:22",
+				"runtime-node-a:22",
+				"bot-node-a:22",
+				"owner-laptop:22",
+			],
+		},
+
+		// Unauthorized third-party user: completely denied
+		{
+			"src":   "OTHER_USER@example.com",
+			"proto": "tcp",
+			"deny":  [
+				"docs-hub:443",
+				"docs-hub:8780",
+				"docs-hub:6806",
+				"docs-hub:8781",
+			],
+		},
+	],
+}

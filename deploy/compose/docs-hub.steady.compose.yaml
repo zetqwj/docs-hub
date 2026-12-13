@@ -1,0 +1,144 @@
+# Docs Hub — Tailscale Sidecar Stack Compose (STEADY-STATE PRODUCTION VARIANT)
+# Dedicated Tailscale Sidecar Node (`docs-hub`) — keeps host networking untouched!
+#
+# USAGE (STEADY STATE — omits TS_BOOT_TIMEOUT after first login is verified)
+#   1. Replace `<TAILNET_DOMAIN>` and `<OWNER_TAILSCALE_LOGIN>` before deploying (never commit real values).
+#   2. Start or update stack:
+#        docker compose -p docs-hub -f compose/docs-hub.steady.compose.yaml up -d
+#      - FORBIDDEN: `docker compose ... down -v` (`-v` destroys state, keys, Passkey DB, SiYuan workspace!).
+#      - Graceful stop: `docker stop -t 30 tailscale-docs-hub docs-gateway siyuan-docs`
+#   3. Because `tailscale-docs-hub-state` is preserved and `TS_AUTH_ONCE: "true"` is set, re-applying
+#      this steady file recreates containers under the same Tailscale node without re-login.
+#
+# DEFENSE-IN-DEPTH NOTE (`TS_USERSPACE: "true"`)
+#   In Tailscale userspace networking mode, inbound Tailnet TCP packets to `docs-hub:<port>` are
+#   forwarded to `127.0.0.1:<port>` inside the shared container namespace. Binding `:8781` and `:6806`
+#   to `127.0.0.1` relies on Tailscale ACL `deny :8781`/`:6806`/`:443` for agent hosts PLUS
+#   `Tailscale-User-Login` (`OWNER_TAILSCALE_LOGINS`) on GET and Passkey/challenge assertion on POST.
+
+services:
+  tailscale-docs-hub:
+    image: tailscale/tailscale:v1.106.4
+    container_name: tailscale-docs-hub
+    hostname: docs-hub
+    restart: unless-stopped
+    stop_grace_period: 30s
+    networks:
+      - docs-hub-net
+    environment:
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: docs-hub
+      TS_USERSPACE: "true"
+      TS_ACCEPT_DNS: "false"
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /config/serve-config.json
+      TS_EXTRA_ARGS: "--accept-routes=false --advertise-exit-node=false --ssh=false"
+      TS_TAILSCALED_EXTRA_ARGS: "--no-logs-no-support"
+    volumes:
+      - tailscale-docs-hub-state:/var/lib/tailscale
+      - tailscale-docs-hub-config:/config:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  docs-gateway:
+    image: docs-hub-gateway:0.1.0
+    build:
+      context: ../../gateway
+    container_name: docs-gateway
+    user: "${GATEWAY_UID:-1000}:${GATEWAY_GID:-1000}"
+    network_mode: "service:tailscale-docs-hub"
+    depends_on:
+      - tailscale-docs-hub
+    restart: unless-stopped
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8780/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    environment:
+      TZ: "${TZ:-UTC}"
+      HOME: "/data/state"
+      DOCS_ROOT: "/data/docs"
+      INBOX_ROOT: "/data/inbox"
+      STATE_DIR: "/data/state"
+      API_PORT: "8780"
+      OWNER_UI_HOST: "127.0.0.1"
+      OWNER_UI_PORT: "8781"
+      CURATOR_BOT_PRINCIPALS: "${CURATOR_BOT_PRINCIPALS:-bot:curator}"
+      APPROVAL_BASE_URL: "https://docs-hub.<TAILNET_DOMAIN>"
+      OWNER_TAILSCALE_LOGINS: "<OWNER_TAILSCALE_LOGIN>"
+      OWNER_CHALLENGE_SECRET_FILE: "/data/state/secrets/owner_challenge_secret"
+      SIYUAN_ENABLED: "true"
+      SIYUAN_URL: "http://127.0.0.1:6806"
+      SIYUAN_TOKEN_FILE: "/siyuan/secrets/auth_code"
+      SIYUAN_PRIVATE_POLL_SECONDS: "7"
+      SEMANTIC_ENABLED: "${SEMANTIC_ENABLED:-false}"
+      QDRANT_URL: "${QDRANT_URL:-http://qdrant:6333}"
+      EMBED_URL: "${EMBED_URL:-http://embed-bge-m3:80}"
+      RERANK_URL: "${RERANK_URL:-http://rerank-bge-v2-m3:80}"
+      QDRANT_COLLECTION: "${QDRANT_COLLECTION:-docs_hub_wiki_v1}"
+    volumes:
+      - ./data/docs:/data/docs
+      - ./data/inbox:/data/inbox:ro
+      - docs-gateway-state:/data/state
+      - siyuan-docs-secrets:/siyuan/secrets:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  siyuan-docs:
+    image: b3log/siyuan:v3.8.12
+    container_name: siyuan-docs
+    network_mode: "service:tailscale-docs-hub"
+    depends_on:
+      - tailscale-docs-hub
+    restart: unless-stopped
+    stop_grace_period: 20s
+    entrypoint:
+      - "/bin/sh"
+      - "-ec"
+      - |
+        if [ ! -s /siyuan/secrets/auth_code ]; then
+          echo "ERROR: /siyuan/secrets/auth_code missing or empty" >&2
+          exit 1
+        fi
+        AUTH_CODE="$(tr -d '\r\n' < /siyuan/secrets/auth_code)"
+        exec /opt/siyuan/entrypoint.sh serve \
+          --workspace=/siyuan/workspace \
+          --port=6806 \
+          --accessAuthCode="$$AUTH_CODE"
+    environment:
+      TZ: "${TZ:-UTC}"
+      SIYUAN_WORKSPACE: "/siyuan/workspace"
+    volumes:
+      - siyuan-docs-workspace:/siyuan/workspace
+      - siyuan-docs-secrets:/siyuan/secrets:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  docs-hub-net:
+    name: docs-hub-net
+    driver: bridge
+
+volumes:
+  tailscale-docs-hub-state:
+    name: tailscale-docs-hub-state
+  tailscale-docs-hub-config:
+    name: tailscale-docs-hub-config
+  docs-gateway-state:
+    name: docs-gateway-state
+  siyuan-docs-workspace:
+    name: siyuan-docs-workspace
+  siyuan-docs-secrets:
+    name: siyuan-docs-secrets
