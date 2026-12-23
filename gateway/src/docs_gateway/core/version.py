@@ -1,6 +1,6 @@
 """Public package version."""
 
-HUB_VERSION = "0.1.0"
+HUB_VERSION = "0.2.0"
 
 
 def hub_version_info() -> dict[str, str]:

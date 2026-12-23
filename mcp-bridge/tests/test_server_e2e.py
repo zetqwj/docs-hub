@@ -37,7 +37,7 @@ class MockGatewayHandler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "data": {
-                        "hub_version": "0.1.0",
+                        "hub_version": "0.2.0",
                     },
                 },
             )
@@ -164,9 +164,9 @@ class McpServerEndToEndTests(unittest.TestCase):
                 "dispatch_send",
                 "dispatch_list",
                 "dispatch_ack",
-                "semantic_search",
+                "semantic_search", "knowledge_feedback", "draft_save", "draft_list", "draft_discard",
             }
-            self.assertEqual(len(tool_names), 22)
+            self.assertEqual(len(tool_names), 26)
             self.assertEqual(tool_names, expected)
 
             info_resp = server.handle_message(
@@ -181,7 +181,7 @@ class McpServerEndToEndTests(unittest.TestCase):
             self.assertFalse(info_resp["result"]["isError"])
             self.assertNotIn(local_tok, text)
             parsed = json.loads(text)
-            self.assertEqual(parsed["hub_version"], "0.1.0")
+            self.assertEqual(parsed["hub_version"], "0.2.0")
             self.assertTrue(parsed["detected"])
             self.assertTrue(parsed["token_configured"])
             self.assertEqual(parsed["pointer"]["project"], "demo-space")

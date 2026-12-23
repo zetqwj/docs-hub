@@ -47,3 +47,22 @@ The built-in frontmatter reader supports flat keys, scalar values and simple lis
 - SiYuan is an optional viewing copy. Only the separate `_private` notebook supports importing edits back into the library.
 
 The gateway uses a configurable chain of access, document, search, message and knowledge checks. See [Security](SECURITY.md) for the trust boundaries.
+
+## Search and evaluation
+
+FTS5 indexes titles, headings, filenames, links and Korean word suffixes. Refreshing the library reconciles changed and removed FTS rows. All document types start with weight 1. `DOCS_HUB_SEARCH_WEIGHTS` accepts a JSON object such as `{"guide":1.5}` with positive multipliers up to 10. Date filters use `updated`, then `date`, then file modification time in `DOCS_HUB_DATE_TZ` (default UTC).
+
+Semantic retrieval combines lexical and dense ranks using reciprocal rank fusion. It checks live document hashes and permissions before reranking. Interactive queries take priority over background embedding. A busy or slow reranker falls back to the combined ranking. If the semantic backend is unavailable, use `docs_search`. Run the backfill in the quickstart when upgrading an existing vector collection.
+
+The offline evaluation in `gateway/evals` uses a synthetic corpus and simulated nearest neighbors. It checks ranking, scope and isolation. Its timings and scores only describe that fixture. To compare a change, run these commands inside `gateway` and keep the baseline outside the checkout.
+
+```sh
+export PYTHONPATH=src:.
+baseline=$(mktemp)
+python3 -B -m evals > "$baseline"
+python3 -B -m evals --baseline "$baseline"
+```
+
+## Optional state
+
+The gateway keeps draft bodies, feedback totals, opt-in usage counters and access events in `activity.sqlite` under `STATE_DIR`. Drafts use the authenticated identity and remain until discarded. Clients sharing a principal also share drafts. Counts are keyed by path. The owner-only docs-wiki cache lives in `docs-wiki.sqlite`. An unchanged source and configuration digest reuses the prior page. The reader validates all sources before displaying a cached page. Protect the state directory and backups like the source library.

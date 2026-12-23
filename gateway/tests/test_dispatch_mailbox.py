@@ -1,4 +1,4 @@
-"""Tests for Docs Hub 0.1.0 Branch 2: Cross-Bot & Cross-Project Dispatch Mailbox."""
+"""Tests for Docs Hub 0.2.0 Branch 2: Cross-Bot & Cross-Project Dispatch Mailbox."""
 
 from __future__ import annotations
 
@@ -57,9 +57,9 @@ def _md(project: str, doc_type: str, title: str, body: str, *, visibility: str =
 class DispatchMailboxTests(unittest.TestCase):
     def setUp(self) -> None:
         self.env = GatewayTestEnv(enable_siyuan=True)
-        self.grok_bot = Principal("bot:assistant-a", "bot")
-        self.duet_bot = Principal("bot:assistant-b", "bot")
-        self.grok_token = self.env.tokens.issue_token(self.grok_bot)
+        self.helper_a_bot = Principal("bot:assistant-a", "bot")
+        self.helper_b_bot = Principal("bot:assistant-b", "bot")
+        self.helper_a_token = self.env.tokens.issue_token(self.helper_a_bot)
 
         self.env.registry.register(
             ProjectRecord("assistant-a", "_bots/assistant-a", "system", "bot", "bots", None, [], visibility="shared", schema_version="docs-hub.v1")
@@ -97,7 +97,7 @@ class DispatchMailboxTests(unittest.TestCase):
             {"target": "alpha", "path": "notes/result.md", "markdown": _md("alpha", "workspace", "Result", "Done")},
         )
         r_send = svc.dispatch_send(
-            self.grok_bot,
+            self.helper_a_bot,
             {
                 "target_project": "alpha",
                 "title": "Kick off <script>review</script>",
@@ -126,7 +126,7 @@ class DispatchMailboxTests(unittest.TestCase):
         self.assertEqual(r_inbox.data["messages"][0]["msg_id"], msg_id)
 
         # Sender & unrelated peer CANNOT ack
-        self.assertEqual(svc.dispatch_ack(self.grok_bot, {"msg_id": msg_id}).error_code, "DISPATCH_ACK_FORBIDDEN")
+        self.assertEqual(svc.dispatch_ack(self.helper_a_bot, {"msg_id": msg_id}).error_code, "DISPATCH_ACK_FORBIDDEN")
         self.assertEqual(svc.dispatch_ack(self.env.peer_principal, {"msg_id": msg_id}).error_code, "DISPATCH_ACK_FORBIDDEN")
 
         # Alpha acks with note and ref
@@ -217,7 +217,7 @@ class DispatchMailboxTests(unittest.TestCase):
     def test_security_boundaries_full_isolated_refs_lead_bot_and_hygiene(self) -> None:
         svc = self.env.service
         # full_isolated target -> 403 FULL_ISOLATED_FORBIDDEN
-        r_fi_t = svc.dispatch_send(self.grok_bot, {"target_project": "vault-fi", "title": "T", "body": "B"})
+        r_fi_t = svc.dispatch_send(self.helper_a_bot, {"target_project": "vault-fi", "title": "T", "body": "B"})
         self.assertEqual(r_fi_t.status_code, 403)
         self.assertEqual(r_fi_t.error_code, "FULL_ISOLATED_FORBIDDEN")
 
@@ -227,7 +227,7 @@ class DispatchMailboxTests(unittest.TestCase):
         self.assertEqual(r_fi_s.error_code, "FULL_ISOLATED_FORBIDDEN")
 
         # retired target -> 403 ARCHIVE_READONLY
-        r_ret = svc.dispatch_send(self.grok_bot, {"target_project": "legacy-archive", "title": "T", "body": "B"})
+        r_ret = svc.dispatch_send(self.helper_a_bot, {"target_project": "legacy-archive", "title": "T", "body": "B"})
         self.assertEqual(r_ret.status_code, 403)
         self.assertEqual(r_ret.error_code, "ARCHIVE_READONLY")
 
@@ -250,18 +250,18 @@ class DispatchMailboxTests(unittest.TestCase):
 
         # Hygiene rejects raw non-loopback IPv4 (built dynamically so test source has zero IPv4 literals)
         sample_ip = ".".join(("192", "168", "1", "50"))
-        r_hyg = svc.dispatch_send(self.grok_bot, {"target_project": "alpha", "title": "Host", "body": f"Connect to {sample_ip} now"})
+        r_hyg = svc.dispatch_send(self.helper_a_bot, {"target_project": "alpha", "title": "Host", "body": f"Connect to {sample_ip} now"})
         self.assertEqual(r_hyg.status_code, 400)
         self.assertEqual(r_hyg.error_code, "HYGIENE_VIOLATION")
 
         # lead_bot can list & ack messages addressed to its lead project bot-lab; peer bot cannot
-        r_to_lab = svc.dispatch_send(self.duet_bot, {"target_project": "bot-lab", "title": "Lab Task", "body": "Run job"})
+        r_to_lab = svc.dispatch_send(self.helper_b_bot, {"target_project": "bot-lab", "title": "Lab Task", "body": "Run job"})
         self.assertEqual(r_to_lab.status_code, 201, r_to_lab.to_dict())
         lab_msg = r_to_lab.data["msg_id"]
-        self.assertEqual(svc.dispatch_list(self.grok_bot, {"box": "inbox", "target": "bot-lab"}).data["count"], 1)
-        self.assertEqual(svc.dispatch_list(self.duet_bot, {"box": "inbox", "target": "bot-lab"}).error_code, "DISPATCH_ACCESS_FORBIDDEN")
-        self.assertEqual(svc.dispatch_ack(self.duet_bot, {"msg_id": lab_msg}).error_code, "DISPATCH_ACK_FORBIDDEN")
-        self.assertEqual(svc.dispatch_ack(self.grok_bot, {"msg_id": lab_msg, "note": "Lead bot ack"}).status_code, 200)
+        self.assertEqual(svc.dispatch_list(self.helper_a_bot, {"box": "inbox", "target": "bot-lab"}).data["count"], 1)
+        self.assertEqual(svc.dispatch_list(self.helper_b_bot, {"box": "inbox", "target": "bot-lab"}).error_code, "DISPATCH_ACCESS_FORBIDDEN")
+        self.assertEqual(svc.dispatch_ack(self.helper_b_bot, {"msg_id": lab_msg}).error_code, "DISPATCH_ACK_FORBIDDEN")
+        self.assertEqual(svc.dispatch_ack(self.helper_a_bot, {"msg_id": lab_msg, "note": "Lead bot ack"}).status_code, 200)
 
     def test_http_endpoints_and_dashboard_dispatch_integration(self) -> None:
         api_srv = create_agent_api_server(self.env.service, host="127.0.0.1", port=0)
@@ -273,13 +273,13 @@ class DispatchMailboxTests(unittest.TestCase):
         t1.start()
         t2.start()
         try:
-            grok_hdr = {"Authorization": f"Bearer {self.grok_token}"}
+            helper_a_hdr = {"Authorization": f"Bearer {self.helper_a_token}"}
             alpha_hdr = {"Authorization": f"Bearer {self.env.alpha_token}"}
 
             c_send, b_send = _http_call(
                 f"{api_url}/api/v1/dispatch/send",
                 method="POST",
-                headers=grok_hdr,
+                headers=helper_a_hdr,
                 payload={"target_project": "alpha", "title": "HTTP <b>Dispatch</b>", "body": "Check via HTTP"},
             )
             self.assertEqual(c_send, 201, b_send)
@@ -352,7 +352,7 @@ class DispatchMailboxTests(unittest.TestCase):
         ac_principal = Principal("project:alpha-collab", "project", "alpha-collab", "ac-grp")
 
         r1 = svc.dispatch_send(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target_project": "iso-up", "title": "Bot Secret", "body": "CONFIDENTIAL_ISO_PAYLOAD_123"},
         )
         self.assertEqual(r1.status_code, 201, r1.to_dict())
@@ -367,8 +367,8 @@ class DispatchMailboxTests(unittest.TestCase):
 
         # Non-participants get 403 DISPATCH_ACCESS_FORBIDDEN on existing & non-existent paths
         for caller, rel in (
-            (self.duet_bot, bot_rel),
-            (self.duet_bot, "_bots/assistant-a/_dispatch/2612/nonexistent.md"),
+            (self.helper_b_bot, bot_rel),
+            (self.helper_b_bot, "_bots/assistant-a/_dispatch/2612/nonexistent.md"),
             (self.env.peer_principal, collab_rel),
             (self.iso_third, collab_rel),
             (self.env.infra_principal, collab_rel),
@@ -379,7 +379,7 @@ class DispatchMailboxTests(unittest.TestCase):
             self.assertEqual(resp.error_code, "DISPATCH_ACCESS_FORBIDDEN")
 
         # Participants (sender and target) succeed with 200
-        self.assertEqual(svc.docs_read(self.grok_bot, {"path": bot_rel}).status_code, 200)
+        self.assertEqual(svc.docs_read(self.helper_a_bot, {"path": bot_rel}).status_code, 200)
         self.assertEqual(svc.docs_read(self.iso_up, {"path": bot_rel}).status_code, 200)
         self.assertEqual(svc.docs_read(ac_principal, {"path": collab_rel}).status_code, 200)
         self.assertEqual(svc.docs_read(self.iso_up, {"path": collab_rel}).status_code, 200)
@@ -400,7 +400,7 @@ class DispatchMailboxTests(unittest.TestCase):
         self.assertEqual(r_create.error_code, "DISPATCH_DIRECT_WRITE_FORBIDDEN")
 
         r_lead_create = svc.docs_create(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "_dispatch/2612/261213-120000-assistant-a-deadbe.md", "markdown": forged_md},
         )
         self.assertEqual(r_lead_create.status_code, 403)
@@ -435,20 +435,20 @@ class DispatchMailboxTests(unittest.TestCase):
 
         # Bot sending isolated refs to unauthorized shared project peer -> 403 ISOLATED_PROJECT_FORBIDDEN
         for bad_ref in ("wiki://clients/iso-up/notes/priv", "wiki-asset://iso-up/secret.pdf"):
-            r_leak = svc.dispatch_send(self.grok_bot, {"target_project": "peer", "title": "Leak", "body": "No", "refs": [bad_ref]})
+            r_leak = svc.dispatch_send(self.helper_a_bot, {"target_project": "peer", "title": "Leak", "body": "No", "refs": [bad_ref]})
             self.assertEqual(r_leak.status_code, 403, f"ref={bad_ref} got {r_leak.to_dict()}")
             self.assertEqual(r_leak.error_code, "ISOLATED_PROJECT_FORBIDDEN")
 
         # Bot sending isolated ref to authorized allow_read_from target iso-down -> 201 OK
         r_ok = svc.dispatch_send(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target_project": "iso-down", "title": "Allowed", "body": "Yes", "refs": ["wiki-asset://iso-up/secret.pdf"]},
         )
         self.assertEqual(r_ok.status_code, 201, r_ok.to_dict())
 
         # Dispatch-to-dispatch wiki://.../_dispatch/... ref rejected (must use reply_to)
         r_dref = svc.dispatch_send(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target_project": "iso-down", "title": "DRef", "body": "No", "refs": [r_ok.data["canonical_ref"]]},
         )
         self.assertEqual(r_dref.status_code, 400)
@@ -465,11 +465,11 @@ class DispatchMailboxTests(unittest.TestCase):
         self.assertEqual(r_out.status_code, 201, r_out.to_dict())
         out_id, out_rel = r_out.data["msg_id"], r_out.data["rel_path"]
 
-        self.assertEqual(svc.dispatch_list(self.grok_bot, {"target": "bot-lab", "box": "outbox"}).data["count"], 1)
-        self.assertIn(out_rel, svc.docs_tree(self.grok_bot, {"target": "bot-lab"}).data["files"])
-        self.assertEqual(svc.docs_read(self.grok_bot, {"path": out_rel}).status_code, 200)
+        self.assertEqual(svc.dispatch_list(self.helper_a_bot, {"target": "bot-lab", "box": "outbox"}).data["count"], 1)
+        self.assertIn(out_rel, svc.docs_tree(self.helper_a_bot, {"target": "bot-lab"}).data["files"])
+        self.assertEqual(svc.docs_read(self.helper_a_bot, {"path": out_rel}).status_code, 200)
         r_rep = svc.dispatch_send(
-            self.grok_bot, {"target_project": "alpha", "title": "Follow-up", "body": "Clarifying", "kind": "reply", "reply_to": out_id}
+            self.helper_a_bot, {"target_project": "alpha", "title": "Follow-up", "body": "Clarifying", "kind": "reply", "reply_to": out_id}
         )
         self.assertEqual(r_rep.status_code, 201, r_rep.to_dict())
 
@@ -478,15 +478,15 @@ class DispatchMailboxTests(unittest.TestCase):
             ("guides/intro.md", _md("bot-lab", "guide", "Lab", "Base", visibility="isolated")),
             ("README.md", _md("bot-lab", "overview", "Head", "Active", visibility="isolated")),
         ):
-            svc.docs_create(self.grok_bot, {"target": "bot-lab", "path": rel, "markdown": md})
-        lint_lab = svc.doc_lint_run(self.grok_bot, {"target": "bot-lab"})
+            svc.docs_create(self.helper_a_bot, {"target": "bot-lab", "path": rel, "markdown": md})
+        lint_lab = svc.doc_lint_run(self.helper_a_bot, {"target": "bot-lab"})
         self.assertTrue(lint_lab.data["ok"], lint_lab.data)
 
         # 2) Global infra (project=None) receives, reads, and acks dispatch addressed to 'infra'
         self.env.registry.register(
             ProjectRecord("infra", "_ops/infra", "system", "infra", "infra", visibility="shared", schema_version="docs-hub.v1")
         )
-        r_to_infra = svc.dispatch_send(self.grok_bot, {"target_project": "infra", "title": "Infra Check", "body": "Restart check"})
+        r_to_infra = svc.dispatch_send(self.helper_a_bot, {"target_project": "infra", "title": "Infra Check", "body": "Restart check"})
         self.assertEqual(r_to_infra.status_code, 201, r_to_infra.to_dict())
         infra_msg = r_to_infra.data["msg_id"]
         self.assertEqual(svc.dispatch_list(self.env.infra_principal, {"box": "inbox", "status": "unread"}).data["count"], 1)

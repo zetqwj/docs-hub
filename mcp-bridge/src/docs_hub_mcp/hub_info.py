@@ -8,6 +8,8 @@ from typing import Any
 import urllib.error
 import urllib.request
 
+from docs_hub_mcp.transport import open_gateway
+
 from docs_hub_mcp.client import GatewayClient
 from docs_hub_mcp.detector import WorkspacePointer
 from docs_hub_mcp.token_store import TokenStore, TokenStoreError, redact_secrets
@@ -41,7 +43,7 @@ def fetch_hub_version_banner(
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=min(client.timeout_seconds, _VERSION_FETCH_TIMEOUT_SECONDS)) as resp:
+        with open_gateway(req, timeout=min(client.timeout_seconds, _VERSION_FETCH_TIMEOUT_SECONDS)) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
         parsed = json.loads(raw)
         data = parsed.get("data") if isinstance(parsed, dict) else None

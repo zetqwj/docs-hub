@@ -9,9 +9,16 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from pathlib import Path
+from typing import Any
 
-from docs_gateway.adapters.semantic_chunker import chunk_document
+from docs_gateway.adapters.semantic_budget import (
+    EmbeddingBudget,
+    RerankBudget,
+    TransientEmbedError,
+)
+from docs_gateway.adapters.semantic_chunker import chunk_document, is_full_isolated
 from docs_gateway.adapters.semantic_config import (
     DEFAULT_COLLECTION,
     DEFAULT_TIMEOUT_SECONDS,
@@ -21,17 +28,13 @@ from docs_gateway.adapters.semantic_config import (
     endpoint_url,
     finalize_search_hits,
 )
+from docs_gateway.adapters.semantic_config import add_date_filter
 from docs_gateway.core.registry import ProjectRecord
 from docs_gateway.core.storage import Document
 
 __all__ = [
-    "DEFAULT_COLLECTION",
-    "DEFAULT_TIMEOUT_SECONDS",
-    "DEFAULT_VECTOR_SIZE",
-    "SemanticConfig",
-    "SemanticQdrantClient",
-    "SemanticUnavailableError",
-    "build_semantic_client_from_env",
+    "DEFAULT_COLLECTION", "DEFAULT_TIMEOUT_SECONDS", "DEFAULT_VECTOR_SIZE", "SemanticConfig",
+    "SemanticQdrantClient", "SemanticUnavailableError", "build_semantic_client_from_env",
 ]
 
 LOGGER = logging.getLogger(__name__)
@@ -40,16 +43,13 @@ _EMBED_BATCH_SIZE = 8
 _RERANK_BATCH_SIZE = 16
 
 _PAYLOAD_INDEX_SCHEMAS: tuple[tuple[str, str], ...] = (
-    ("project", "keyword"),
-    ("visibility", "keyword"),
-    ("lifecycle", "keyword"),
-    ("doc_type", "keyword"),
-    ("rel_path", "keyword"),
-    ("never_ai", "bool"),
+    ("project", "keyword"), ("visibility", "keyword"), ("lifecycle", "keyword"),
+    ("doc_type", "keyword"), ("rel_path", "keyword"), ("never_ai", "bool"),
+    ("date_ymd", "keyword"), ("date_int", "integer"),
 )
 
 
-def build_semantic_client_from_env(env: Mapping[str, str] | None = None) -> "SemanticQdrantClient | None":
+def build_semantic_client_from_env(env: Mapping[str, str] | None = None) -> SemanticQdrantClient | None:
     """Return a SemanticQdrantClient when fully enabled via env, else None."""
     cfg = SemanticConfig.from_env(env)
     return SemanticQdrantClient(cfg) if cfg.enabled else None
@@ -60,6 +60,8 @@ class SemanticQdrantClient:
 
     def __init__(self, config: SemanticConfig) -> None:
         self.config = config
+        self._budget = RerankBudget(config.rerank_timeout_seconds)
+        self._embeddings = EmbeddingBudget()
         self._collection_ready = False
         self._collection_lock = threading.Lock()
 
@@ -69,19 +71,16 @@ class SemanticQdrantClient:
 
     def _http_json(
         self,
-        method: str,
-        url: str,
-        payload: dict[str, Any] | None = None,
-        *,
-        allow_404: bool = False,
+        method: str, url: str, payload: dict[str, Any] | None = None,
+        *, allow_404: bool = False, timeout: float | None = None,
     ) -> tuple[int, Any]:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-        headers = {"Accept": "application/json", "User-Agent": "docs-hub-gateway/0.1.0"}
+        headers = {"Accept": "application/json", "User-Agent": "docs-hub-gateway/v0.2"}
         if body is not None:
             headers["Content-Type"] = "application/json; charset=utf-8"
         req = urllib.request.Request(url=url, data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout_seconds) as resp:
+            with urllib.request.urlopen(req, timeout=timeout or self.config.timeout_seconds) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, (json.loads(raw) if raw.strip() else {})
         except urllib.error.HTTPError as exc:
@@ -91,10 +90,17 @@ class SemanticQdrantClient:
                 err_body = ""
             finally:
                 exc.close()
+            if url.endswith("/rerank") and exc.code in (408, 429, 503, 504):
+                raise TimeoutError("Reranker busy") from None
             if allow_404 and exc.code == 404:
                 return 404, {}
             raise SemanticUnavailableError(f"HTTP {exc.code} from {url}: {err_body[:200]}") from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            cause = getattr(exc, "reason", exc)
+            if url.endswith("/embed") and isinstance(cause, (TimeoutError, ConnectionResetError)):
+                raise TransientEmbedError(f"Embed transport failure: {type(cause).__name__}") from exc
+            if url.endswith("/rerank") and isinstance(cause, TimeoutError):
+                raise TimeoutError("Reranker timed out") from None
             raise SemanticUnavailableError(f"Backend unreachable ({url}): {exc}") from None
         except json.JSONDecodeError as exc:
             raise SemanticUnavailableError(f"Invalid JSON from {url}: {exc}") from None
@@ -124,7 +130,7 @@ class SemanticQdrantClient:
             self._collection_ready = True
             return True
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    def embed_texts(self, texts: list[str], *, timeout: float | None = None) -> list[list[float]]:
         """Embed one or more texts via HuggingFace TEI /embed endpoint in safe batches."""
         if not texts:
             return []
@@ -132,7 +138,7 @@ class SemanticQdrantClient:
         vectors: list[list[float]] = []
         for start in range(0, len(texts), _EMBED_BATCH_SIZE):
             batch = texts[start : start + _EMBED_BATCH_SIZE]
-            _, data = self._http_json("POST", url, {"inputs": batch})
+            _, data = self._http_json("POST", url, {"inputs": batch}, timeout=timeout)
             if isinstance(data, list) and data and isinstance(data[0], (int, float)) and len(batch) == 1:
                 data = [data]
             if not isinstance(data, list) or len(data) != len(batch):
@@ -160,7 +166,7 @@ class SemanticQdrantClient:
         for start in range(0, len(texts), _RERANK_BATCH_SIZE):
             batch = texts[start : start + _RERANK_BATCH_SIZE]
             try:
-                _, data = self._http_json("POST", url, {"query": query, "texts": batch})
+                _, data = self._http_json("POST", url, {"query": query, "texts": batch}, timeout=self._budget.seconds)
             except SemanticUnavailableError as exc:
                 LOGGER.warning("Semantic reranker unavailable, falling back to cosine scores: %s", exc)
                 return None
@@ -192,20 +198,25 @@ class SemanticQdrantClient:
         url = f"{self.config.qdrant_url}/collections/{col}/points/delete?wait=true"
         self._http_json("POST", url, {"filter": {"must": [{"key": "rel_path", "match": {"value": norm}}]}})
 
-    def upsert_document(self, doc: Document, project_record: ProjectRecord | None = None) -> int:
+    def upsert_document(
+        self, doc: Document, project_record: ProjectRecord | None = None, *, file_path: Path | None = None
+    ) -> int:
         """Replace all Qdrant chunks for `doc`; embed first so transient TEI outages preserve old vectors."""
+        if is_full_isolated(doc.meta, project_record):
+            return 0
         self.ensure_collection()
         chunks = chunk_document(
-            rel_path=doc.rel_path,
-            meta=doc.meta,
-            body=doc.body,
-            content_sha256=doc.sha256,
+            rel_path=doc.rel_path, meta=doc.meta, body=doc.body, content_sha256=doc.sha256,
             project_record=project_record,
+            file_path=file_path,
         )
         if not chunks:
             self.delete_document(doc.rel_path)
             return 0
-        vectors = self.embed_texts([c.text for c in chunks])
+        vectors = []
+        for chunk in chunks:
+            self._embeddings.wait_for_queries()
+            vectors.extend(self.embed_texts([chunk.text]))
         points = [
             {"id": chunk.point_id, "vector": vec, "payload": chunk.payload}
             for chunk, vec in zip(chunks, vectors)
@@ -240,14 +251,11 @@ class SemanticQdrantClient:
         return hashes
 
     def search(
-        self,
-        query: str,
-        allowed_projects: Collection[str],
-        *,
-        doc_type: str | None = None,
-        include_legacy: bool = False,
-        include_archive: bool = False,
-        top_k: int = 8,
+        self, query: str, allowed_projects: Collection[str],
+        *, doc_type: str | None = None, include_legacy: bool = False,
+        include_archive: bool = False, from_date: str | None = None,
+        to_date: str | None = None, top_k: int = 8, rerank: bool = True,
+        fuse: Callable[[list[dict]], list[dict]] | None = None,
     ) -> dict[str, Any]:
         """Run RBAC-filtered vector search with optional reranking and per-doc deduplication."""
         clean_allowed = sorted({p.strip() for p in allowed_projects if p and p.strip()})
@@ -255,7 +263,7 @@ class SemanticQdrantClient:
         if not clean_allowed or not clean_query:
             return {"results": [], "reranked": False, "candidate_count": 0}
 
-        query_vec = self.embed_texts([clean_query])[0]
+        query_vec = self._embeddings.query(self.embed_texts, clean_query)
         allowed_lifecycles = ["active"]
         if include_legacy:
             allowed_lifecycles.append("legacy")
@@ -268,20 +276,21 @@ class SemanticQdrantClient:
         ]
         if doc_type and doc_type.strip():
             must.append({"key": "doc_type", "match": {"value": doc_type.strip().lower()}})
-
-        candidate_limit = min(max(top_k * 3, 15), 40)
+        add_date_filter(must, from_date, to_date)
+        candidate_limit = min(max(top_k * 5, 32), 75)
+        denied = [{"key": "visibility", "match": {"value": "full_isolated"}}]
         col = urllib.parse.quote(self.config.collection, safe="")
         _, raw_resp = self._http_json(
             "POST",
             f"{self.config.qdrant_url}/collections/{col}/points/search",
-            {"vector": query_vec, "filter": {"must": must}, "limit": candidate_limit, "with_payload": True},
+            {"vector": query_vec, "filter": {"must": must, "must_not": denied}, "limit": candidate_limit, "with_payload": True}, timeout=8.0,
         )
         raw_hits = list((raw_resp or {}).get("result") or []) if isinstance(raw_resp, dict) else []
-        rerank_cb = self.rerank_texts if self.config.rerank_url else None
+
+        def limited_rerank(q: str, texts: list[str]) -> list[tuple[int, float]] | None:
+            return self._budget.run(self.rerank_texts, q, texts)
+
         return finalize_search_hits(
-            query=clean_query,
-            raw_hits=raw_hits,
-            allowed_set=set(clean_allowed),
-            top_k=top_k,
-            rerank_fn=rerank_cb,
+            query=clean_query, raw_hits=fuse(raw_hits) if fuse else raw_hits, allowed_set=set(clean_allowed), top_k=top_k,
+            rerank_fn=limited_rerank if rerank and self.config.rerank_url else None,
         )

@@ -1,0 +1,12 @@
+{
+  "interval_seconds": 0,
+  "pages": {
+    "articles/welcome": {
+      "project": "project-alpha",
+      "title": "Welcome",
+      "sources": [
+        "README.md"
+      ]
+    }
+  }
+}

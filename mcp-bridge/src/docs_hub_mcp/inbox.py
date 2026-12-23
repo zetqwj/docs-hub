@@ -8,6 +8,8 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from docs_hub_mcp.transport import open_gateway
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -96,7 +98,7 @@ def http_download_inbox_file(
     hasher = hashlib.sha256()
     total_bytes = 0
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_gateway(req, timeout=timeout) as resp:
             content_type = resp.headers.get("Content-Type", "application/octet-stream")
             dest.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".tmp_inbox_")

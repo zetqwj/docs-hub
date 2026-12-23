@@ -9,9 +9,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+from docs_gateway.adapters.fts import ensure_fts, insert_fts, ranked_query, refresh_fts
+from docs_gateway.adapters.semantic_chunker import is_never_ai_metadata
 from docs_gateway.adapters.system_map import (
     NullVectorIndexAdapter, VectorIndexAdapter, build_filtered_graph_payload, write_system_map,
 )
+from docs_gateway.core.date_filter import extract_doc_date_ymd
 from docs_gateway.core.registry import ProjectRecord, ProjectRegistry
 from docs_gateway.core.storage import Document, StorageCore
 
@@ -19,11 +22,6 @@ __all__ = ["SQLiteIndexer", "VectorIndexAdapter", "NullVectorIndexAdapter"]
 
 _WIKI_LINK_RE = re.compile(r"\[\[wiki://([^\]|#]+)(?:#[^\]|]+)?(?:\|[^\]]+)?\]\]")
 _PLAIN_WIKI_RE = re.compile(r"wiki://([A-Za-z0-9_./-]+)")
-
-
-def _sanitize_fts_query(query: str) -> str:
-    tokens = [tok.strip() for tok in re.split(r"[\s]+", query.strip()) if tok.strip()]
-    return " ".join(f'"{tok.replace(chr(34), chr(34) * 2)}"' for tok in tokens)
 
 
 def _extract_links(body: str) -> list[str]:
@@ -51,14 +49,15 @@ class SQLiteIndexer:
 
     def __init__(
         self, db_path: str | Path, storage: StorageCore, registry: ProjectRegistry,
-        *, vector_adapter: VectorIndexAdapter | None = None,
+        *, vector_adapter: VectorIndexAdapter | None = None, rebuild: bool = False,
     ) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.storage = storage
         self.registry = registry
         self.vector = vector_adapter or NullVectorIndexAdapter()
-        self._init_schema()
+        if self._init_schema() or rebuild:
+            self.rebuild_index()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -72,26 +71,25 @@ class SQLiteIndexer:
         finally:
             conn.close()
 
-    def _init_schema(self) -> None:
+    def _init_schema(self) -> bool:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS docs_meta (
-                    rel_path TEXT PRIMARY KEY, area TEXT NOT NULL, project TEXT NOT NULL,
-                    owner_scope TEXT NOT NULL, tier TEXT NOT NULL, doc_type TEXT NOT NULL,
-                    lifecycle TEXT NOT NULL, visibility TEXT NOT NULL, ai_policy TEXT NOT NULL,
-                    is_legacy INTEGER NOT NULL, is_archive INTEGER NOT NULL,
-                    depends_on_json TEXT NOT NULL, pattern_tags_json TEXT NOT NULL,
-                    meta_json TEXT NOT NULL, sha256 TEXT NOT NULL
-                );
-                CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(rel_path UNINDEXED, title, body, tokenize='unicode61');
-                CREATE TABLE IF NOT EXISTS docs_links (
-                    source_path TEXT NOT NULL, target_ref TEXT NOT NULL,
-                    target_path TEXT NOT NULL, PRIMARY KEY (source_path, target_ref)
-                );
-                """
+                "CREATE TABLE IF NOT EXISTS docs_meta ("
+                "rel_path TEXT PRIMARY KEY, area TEXT NOT NULL, project TEXT NOT NULL,"
+                "owner_scope TEXT NOT NULL, tier TEXT NOT NULL, doc_type TEXT NOT NULL,"
+                "lifecycle TEXT NOT NULL, visibility TEXT NOT NULL, ai_policy TEXT NOT NULL,"
+                "is_legacy INTEGER NOT NULL, is_archive INTEGER NOT NULL,"
+                "depends_on_json TEXT NOT NULL, pattern_tags_json TEXT NOT NULL,"
+                "meta_json TEXT NOT NULL, sha256 TEXT NOT NULL, updated_date TEXT NOT NULL DEFAULT '');"
+                "CREATE TABLE IF NOT EXISTS docs_links ("
+                "source_path TEXT NOT NULL, target_ref TEXT NOT NULL, target_path TEXT NOT NULL,"
+                "PRIMARY KEY (source_path, target_ref));"
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(docs_meta)").fetchall()}
+            if "updated_date" not in cols:
+                conn.execute("ALTER TABLE docs_meta ADD COLUMN updated_date TEXT NOT NULL DEFAULT ''")
+            return ensure_fts(conn)
 
     def index_document(self, rel_path: str) -> None:
         if not self.storage.exists(rel_path):
@@ -108,8 +106,9 @@ class SQLiteIndexer:
         self, conn: sqlite3.Connection, doc: Document, *, skip_delete: bool = False
     ) -> bool:
         meta = doc.meta
-        if str(meta.get("ai_policy", "")).strip().lower() == "never-ai":
-            self._delete_doc_in_conn(conn, doc.rel_path)
+        if is_never_ai_metadata(meta) or doc.rel_path.startswith("_shared/_vault/"):
+            if not skip_delete:
+                self._delete_doc_in_conn(conn, doc.rel_path)
             return False
         rec, area = self.registry.resolve_project_for_path(doc.rel_path), self.registry.resolve_area(doc.rel_path)
         lifecycle = str(meta.get("lifecycle") or (rec.lifecycle if rec else "active"))
@@ -117,22 +116,25 @@ class SQLiteIndexer:
         is_archive = int(lifecycle == "retired" or area == "_archive")
         depends_on = _as_list(meta.get("depends_on")) or (rec.depends_on if rec else [])
         pattern_tags = _as_list(meta.get("pattern_tags"))
-        title = next((ln.lstrip("# ").strip() for ln in doc.body.splitlines() if ln.startswith("#")), doc.rel_path)
+        try:
+            _, full_path = self.storage.resolve_safe_path(doc.rel_path)
+        except Exception:
+            full_path = None
+        updated_date = extract_doc_date_ymd(meta, file_path=full_path, rel_path=doc.rel_path)
         row_values = (
             doc.rel_path, area, str(meta.get("project") or (rec.project if rec else "")),
             str(meta.get("owner_scope") or (rec.owner_scope if rec else "")),
-            str(meta.get("tier") or (rec.tier if rec else "")),
-            str(meta.get("doc_type") or ""), lifecycle,
-            str(meta.get("visibility") or (rec.visibility if rec else "shared")),
+            str(meta.get("tier") or (rec.tier if rec else "")), str(meta.get("doc_type") or ""),
+            lifecycle, str(meta.get("visibility") or (rec.visibility if rec else "shared")),
             str(meta.get("ai_policy") or ""), is_legacy, is_archive,
             json.dumps(depends_on, ensure_ascii=False), json.dumps(pattern_tags, ensure_ascii=False),
-            json.dumps(meta, ensure_ascii=False), doc.sha256,
+            json.dumps(meta, ensure_ascii=False), doc.sha256, updated_date,
         )
-        conn.execute("INSERT OR REPLACE INTO docs_meta VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row_values)
+        conn.execute("INSERT OR REPLACE INTO docs_meta VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", row_values)
         if not skip_delete:
             conn.execute("DELETE FROM docs_fts WHERE rel_path = ?", (doc.rel_path,))
             conn.execute("DELETE FROM docs_links WHERE source_path = ?", (doc.rel_path,))
-        conn.execute("INSERT INTO docs_fts (rel_path, title, body) VALUES (?, ?, ?)", (doc.rel_path, title, doc.body))
+            insert_fts(conn, doc)
         for ref in _extract_links(doc.body):
             target_path = ref if ref.endswith(".md") else f"{ref}.md"
             conn.execute("INSERT OR IGNORE INTO docs_links VALUES (?, ?, ?)", (doc.rel_path, f"wiki://{ref}", target_path))
@@ -152,12 +154,13 @@ class SQLiteIndexer:
         docs = [self.storage.read_document(rel) for rel in self.storage.list_files(suffix=".md")]
         kept_docs: list[Document] = []
         with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM docs_meta")
-            conn.execute("DELETE FROM docs_fts")
             conn.execute("DELETE FROM docs_links")
             for doc in docs:
                 if self._upsert_doc_in_conn(conn, doc, skip_delete=True):
                     kept_docs.append(doc)
+            refresh_fts(conn, kept_docs)
         for doc in kept_docs:
             self.vector.upsert(doc.rel_path, doc.body, doc.meta)
         return len(docs)
@@ -166,6 +169,7 @@ class SQLiteIndexer:
         self, *, scope: str | None, owner_scope: str | None,
         lifecycle: str | None, doc_type: str | None,
         include_archive: bool, include_legacy: bool,
+        from_date: str | None = None, to_date: str | None = None,
     ) -> tuple[str, list[Any]]:
         clauses = ["LOWER(m.ai_policy) != 'never-ai'"]
         params: list[Any] = []
@@ -176,12 +180,18 @@ class SQLiteIndexer:
         if scope:
             rec = self.registry.get(scope)
             prefix = rec.normalized_root() if rec else scope.strip("/")
-            clauses.append("(m.rel_path = ? OR m.rel_path LIKE ?)")
-            params.extend([prefix, f"{prefix}/%"])
+            clauses.append("(m.rel_path = ? OR substr(m.rel_path,1,length(?)) = ?)")
+            params.extend([prefix, prefix+"/", prefix+"/"])
         for col, val in (("owner_scope", owner_scope), ("lifecycle", lifecycle), ("doc_type", doc_type)):
             if val:
                 clauses.append(f"m.{col} = ?")
                 params.append(val)
+        if from_date:
+            clauses.append("m.updated_date != '' AND m.updated_date >= ?")
+            params.append(from_date)
+        if to_date:
+            clauses.append("m.updated_date != '' AND m.updated_date <= ?")
+            params.append(to_date)
         return " AND ".join(clauses), params
 
     def search(
@@ -189,29 +199,26 @@ class SQLiteIndexer:
         depends_on: list[str] | str | None = None, lifecycle: str | None = None,
         doc_type: str | None = None, pattern_tags: list[str] | str | None = None,
         include_archive: bool = False, include_legacy: bool = False,
+        from_date: str | None = None, to_date: str | None = None,
         visibility_filter: Callable[[str, dict[str, Any]], bool] | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
         where_sql, params = self._build_where(
-            scope=scope, owner_scope=owner_scope, lifecycle=lifecycle,
-            doc_type=doc_type, include_archive=include_archive, include_legacy=include_legacy,
+            scope=scope, owner_scope=owner_scope, lifecycle=lifecycle, doc_type=doc_type,
+            include_archive=include_archive, include_legacy=include_legacy,
+            from_date=from_date, to_date=to_date,
         )
-        fts_expr = _sanitize_fts_query(query)
-        if fts_expr:
-            sql = (
-                "SELECT m.*, snippet(docs_fts, 2, '[', ']', '...', 16) AS snippet "
-                f"FROM docs_fts JOIN docs_meta m ON m.rel_path = docs_fts.rel_path "
-                f"WHERE docs_fts MATCH ? AND {where_sql} ORDER BY bm25(docs_fts) ASC LIMIT ?"
-            )
-            exec_params = [fts_expr, *params, limit * 3]
-        else:
-            sql = f"SELECT m.*, '' AS snippet FROM docs_meta m WHERE {where_sql} ORDER BY m.rel_path ASC LIMIT ?"
-            exec_params = [*params, limit * 3]
+        with self._connect() as conn:
+            if query.strip():
+                sql, expressions = ranked_query(conn, where_sql, query)
+                exec_params = [*expressions, *params, limit * 3]
+            else:
+                sql = f"SELECT m.*, '' AS snippet FROM docs_meta m WHERE {where_sql} ORDER BY m.rel_path ASC LIMIT ?"
+                exec_params = [*params, limit * 3]
+            rows = conn.execute(sql, exec_params).fetchall()
 
         want_deps, want_tags = set(_as_list(depends_on)), set(_as_list(pattern_tags))
         results: list[dict[str, Any]] = []
-        with self._connect() as conn:
-            rows = conn.execute(sql, exec_params).fetchall()
         for row in rows:
             meta = json.loads(row["meta_json"])
             if want_deps and not want_deps.issubset(set(json.loads(row["depends_on_json"]))):
@@ -223,7 +230,8 @@ class SQLiteIndexer:
             results.append({
                 "rel_path": row["rel_path"], "project": row["project"],
                 "owner_scope": row["owner_scope"], "doc_type": row["doc_type"],
-                "lifecycle": row["lifecycle"], "snippet": row["snippet"], "meta": meta,
+                "lifecycle": row["lifecycle"], "updated_date": row["updated_date"],
+                "snippet": row["snippet"], "meta": meta,
             })
             if len(results) >= limit:
                 break
@@ -252,17 +260,14 @@ class SQLiteIndexer:
         visibility_filter: Callable[[str, dict[str, Any]], bool] | None,
     ) -> list[dict[str, str]]:
         sql = (
-            "SELECT l.source_path, l.target_ref, l.target_path, "
-            "ms.meta_json AS src_meta, mt.meta_json AS tgt_meta, ms.owner_scope AS src_scope "
-            "FROM docs_links l LEFT JOIN docs_meta ms ON ms.rel_path = l.source_path "
-            "LEFT JOIN docs_meta mt ON mt.rel_path = l.target_path"
+            "SELECT l.source_path, l.target_ref, l.target_path, ms.meta_json AS src_meta, "
+            "mt.meta_json AS tgt_meta, ms.owner_scope AS src_scope FROM docs_links l "
+            "LEFT JOIN docs_meta ms ON ms.rel_path = l.source_path LEFT JOIN docs_meta mt ON mt.rel_path = l.target_path"
         )
         with self._connect() as conn:
             rows = conn.execute(sql).fetchall()
-        root_filter = None
-        if filter_project:
-            rec = self.registry.get(filter_project)
-            root_filter = rec.normalized_root() if rec else filter_project
+        rec = self.registry.get(filter_project) if filter_project else None
+        root_filter = (rec.normalized_root() if rec else filter_project) if filter_project else None
         backlinks: list[dict[str, str]] = []
         for row in rows:
             src_meta = json.loads(row["src_meta"]) if row["src_meta"] else {}
@@ -272,14 +277,9 @@ class SQLiteIndexer:
                 tgt_meta = self.storage.read_document(row["target_path"]).meta
             else:
                 tgt_meta = {}
-            if str(src_meta.get("ai_policy", "")).strip().lower() == "never-ai":
+            if str(src_meta.get("ai_policy", "")).strip().lower() == "never-ai" or str(tgt_meta.get("ai_policy", "")).strip().lower() == "never-ai":
                 continue
-            if str(tgt_meta.get("ai_policy", "")).strip().lower() == "never-ai":
-                continue
-            if visibility_filter and (
-                not visibility_filter(row["source_path"], src_meta)
-                or not visibility_filter(row["target_path"], tgt_meta)
-            ):
+            if visibility_filter and (not visibility_filter(row["source_path"], src_meta) or not visibility_filter(row["target_path"], tgt_meta)):
                 continue
             if filter_owner_scope and row["src_scope"] != filter_owner_scope:
                 continue

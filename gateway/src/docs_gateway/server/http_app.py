@@ -41,8 +41,17 @@ def _extract_bearer(auth_header: str | None) -> str | None:
     return None
 
 
+def public_stats(stats):
+    return {**stats, "last_error": "failed" if stats.get("last_error") else None,
+            "retrying_paths": [], "in_flight": "busy" if stats.get("in_flight") else None}
+
+
 class AgentAPIHandler(BaseHTTPRequestHandler):
     service: DocsGatewayService
+
+    def send_response(self, code, message=None):
+        self.service.activity.audit(getattr(self, "path", ""), code, getattr(self, "_tier", "anonymous"))
+        super().send_response(code, message)
 
     def log_message(self, fmt: str, *args: Any) -> None:
         return None
@@ -67,10 +76,10 @@ class AgentAPIHandler(BaseHTTPRequestHandler):
                 self.wfile.write(chunk)
 
     def _authenticate(self) -> Principal | None:
-        token = _extract_bearer(self.headers.get("Authorization"))
-        principal = self.service.tokens.authenticate(token)
+        principal = self.service.tokens.authenticate(_extract_bearer(self.headers.get("Authorization")))
         if principal is None:
             self._send_json(401, {"ok": False, "error": {"code": "UNAUTHORIZED", "message": "Valid Bearer token required"}})
+        self._tier = principal.tier if principal else "anonymous"
         return principal
 
     def _read_json_body(self) -> dict[str, Any] | None:
@@ -80,7 +89,7 @@ class AgentAPIHandler(BaseHTTPRequestHandler):
         except ValueError:
             self._send_json(400, {"ok": False, "error": {"code": "BAD_REQUEST", "message": "Invalid Content-Length"}})
             return None
-        if length > MAX_BODY_BYTES:
+        if length < 0 or length > MAX_BODY_BYTES:
             self._send_json(413, {"ok": False, "error": {"code": "PAYLOAD_TOO_LARGE", "message": "Body too large"}})
             return None
         if length == 0:
@@ -180,8 +189,8 @@ class AgentAPIHandler(BaseHTTPRequestHandler):
             self._send_json(200, {
                 "status": "ok", **hub_version_info(), "schema_version": "docs-hub.v1",
                 "supported_schemas": ["docs-hub.v1"],
-                "siyuan_queue": self.service.siyuan_queue_stats(),
-                "semantic_queue": self.service.semantic_queue_stats(),
+                "siyuan_queue": public_stats(self.service.siyuan_queue_stats()),
+                "semantic_queue": public_stats(self.service.semantic_queue_stats()),
             })
             return
         if path == "/api/v1/workspace_info":

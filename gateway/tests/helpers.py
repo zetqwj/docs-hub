@@ -175,7 +175,7 @@ class GatewayTestEnv:
         )
 
         self.bot_principal = Principal("bot:curator", "bot")
-        self.bot2_principal = Principal("bot:grok", "bot")
+        self.bot2_principal = Principal("bot:helper_a", "bot")
         self.infra_principal = Principal("infra:sys", "infra")
         self.alpha_principal = Principal("project:alpha", "project", "alpha", "alpha-grp")
         self.peer_principal = Principal("project:peer", "project", "peer", "peer-grp")

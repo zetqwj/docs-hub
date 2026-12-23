@@ -16,7 +16,7 @@ services:
     build:
       context: ../gateway
       dockerfile: Dockerfile
-    image: docs-hub-gateway:0.1.0
+    image: docs-hub-gateway:0.2.0
     user: "${GATEWAY_UID:-10001}:${GATEWAY_GID:-10001}"
     restart: unless-stopped
     ports:
@@ -27,6 +27,11 @@ services:
       HOME: "/data/state"
       DOCS_ROOT: "/data/docs"
       STATE_DIR: "/data/state"
+      DOCS_WIKI_CONFIG: "${DOCS_WIKI_CONFIG:-}"
+      DOCS_HUB_SEARCH_WEIGHTS: "${DOCS_HUB_SEARCH_WEIGHTS:-}"
+      DOCS_HUB_AUDIT_DAYS: "${DOCS_HUB_AUDIT_DAYS:-0}"
+      DOCS_HUB_AUDIT_FIELDS: "${DOCS_HUB_AUDIT_FIELDS:-action,status}"
+      DOCS_HUB_USAGE: "${DOCS_HUB_USAGE:-false}"
       INBOX_ROOT: "/data/inbox"
       API_HOST: "0.0.0.0"
       API_PORT: "8780"

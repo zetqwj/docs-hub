@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from docs_gateway.core.date_filter import date_ymd_to_int, extract_doc_date_ymd
 from docs_gateway.core.registry import ProjectRecord
 
 SEMANTIC_UUID_NAMESPACE = uuid.UUID("7f3b9c42-4e2c-5c56-9a35-1d97f5c41001")
@@ -44,11 +45,11 @@ def is_static_excluded_path(rel_path: str) -> bool:
         return True
     if norm == "_private" or norm.startswith("_private/"):
         return True
-    if "/_dispatch/" in f"/{norm}":
+    if norm == "_shared/_vault" or norm.startswith("_shared/_vault/"):
         return True
-    if Path(norm).name in _SKIP_BASENAMES:
+    if "/_dispatch/" in f"/{norm}" or "/_drafts/" in f"/{norm}":
         return True
-    return False
+    return Path(norm).name in _SKIP_BASENAMES
 
 
 def _iter_tag_values(meta: dict[str, Any]) -> list[str]:
@@ -76,19 +77,32 @@ def is_never_ai_metadata(meta: dict[str, Any] | None) -> bool:
     return "never-ai" in _iter_tag_values(meta)
 
 
+def is_full_isolated(meta: dict[str, Any] | None, record: ProjectRecord | None = None) -> bool:
+    """Either source can deny indexing, even if the other is absent or stale."""
+    return (record is not None and record.visibility == "full_isolated") or (
+        str((meta or {}).get("visibility") or "").strip().lower() == "full_isolated"
+    )
+
+
 def should_exclude_document(
     rel_path: str,
     meta: dict[str, Any] | None,
     project_record: ProjectRecord | None = None,
 ) -> tuple[bool, str]:
     """Check all hard exclusion rules before chunking or indexing a document."""
+    if is_full_isolated(meta, project_record):
+        return True, "full_isolated"
     norm = rel_path.strip().lstrip("/")
     if not norm or not norm.lower().endswith(".md"):
         return True, "non_markdown"
     if norm == "_private" or norm.startswith("_private/"):
         return True, "private_notes"
+    if norm == "_shared/_vault" or norm.startswith("_shared/_vault/"):
+        return True, "profile_vault"
     if "/_dispatch/" in f"/{norm}":
         return True, "dispatch_mailbox"
+    if "/_drafts/" in f"/{norm}":
+        return True, "workspace_staging"
     if Path(norm).name in _SKIP_BASENAMES:
         return True, "generated_rollup"
     meta_scope = str((meta or {}).get("owner_scope") or "").strip().lower()
@@ -233,14 +247,9 @@ def _make_snippet(text: str, limit: int = MAX_SNIPPET_CHARS) -> str:
 
 
 def chunk_document(
-    *,
-    rel_path: str,
-    meta: dict[str, Any] | None,
-    body: str,
-    content_sha256: str,
-    project_record: ProjectRecord | None = None,
-    target_chars: int = TARGET_CHUNK_CHARS,
-    max_chars: int = MAX_CHUNK_CHARS,
+    *, rel_path: str, meta: dict[str, Any] | None, body: str, content_sha256: str,
+    project_record: ProjectRecord | None = None, file_path: Path | None = None,
+    target_chars: int = TARGET_CHUNK_CHARS, max_chars: int = MAX_CHUNK_CHARS,
     overlap_chars: int = OVERLAP_CHARS,
 ) -> list[SemanticChunk]:
     """Deterministically chunk a Markdown document with mandatory Qdrant payloads."""
@@ -258,39 +267,27 @@ def chunk_document(
         canonical_ref = f"wiki://{stem}"
     doc_type = str(safe_meta.get("doc_type") or "").strip().lower()
     updated = str(safe_meta.get("updated") or "").strip()
+    date_ymd = extract_doc_date_ymd(safe_meta, file_path=file_path, rel_path=norm_path)
+    date_int = date_ymd_to_int(date_ymd)
 
     sections = split_markdown_sections(body)
     chunks: list[SemanticChunk] = []
     chunk_index = 0
     for heading, section_text in sections:
         pieces = _split_long_text(
-            section_text,
-            target_chars=target_chars,
-            max_chars=max_chars,
-            overlap_chars=overlap_chars,
+            section_text, target_chars=target_chars, max_chars=max_chars, overlap_chars=overlap_chars
         )
         for piece in pieces:
             embed_text = f"{heading}\n\n{piece}" if heading and piece != heading else piece
-            payload = {
-                "project": project,
-                "rel_path": norm_path,
-                "canonical_ref": canonical_ref,
-                "doc_type": doc_type,
-                "visibility": visibility,
-                "lifecycle": lifecycle,
-                "never_ai": False,
-                "heading": heading,
-                "chunk_index": chunk_index,
-                "content_sha256": content_sha256,
-                "snippet": _make_snippet(piece),
-                "updated": updated,
+            payload: dict[str, Any] = {
+                "project": project, "rel_path": norm_path, "canonical_ref": canonical_ref,
+                "doc_type": doc_type, "visibility": visibility, "lifecycle": lifecycle,
+                "never_ai": False, "heading": heading, "chunk_index": chunk_index,
+                "content_sha256": content_sha256, "snippet": _make_snippet(piece),
+                "updated": updated, "date_ymd": date_ymd,
             }
-            chunks.append(
-                SemanticChunk(
-                    point_id=deterministic_point_id(norm_path, chunk_index),
-                    text=embed_text,
-                    payload=payload,
-                )
-            )
+            if date_int is not None:
+                payload["date_int"] = date_int
+            chunks.append(SemanticChunk(point_id=deterministic_point_id(norm_path, chunk_index), text=embed_text, payload=payload))
             chunk_index += 1
     return chunks

@@ -20,3 +20,11 @@ The owner UI accepts a trusted proxy identity in `Tailscale-User-Login`. The pro
 Keep live configuration, databases, attachments and credentials outside the source tree. Review staged files and the Git author and committer identities before publishing. Never paste a live credential into an issue. If exposed, revoke it.
 
 For security reports, use a private channel such as the repository's private vulnerability reporting feature if enabled. Avoid public disclosure of sensitive details.
+
+## Additional scopes
+
+- Project identities can read `_shared/common/`. Set `common_write: true` on a registry entry to permit writing there. Fully isolated projects cannot use this space. `_bots/_shared/` is for bots and the owner.
+- `_shared/_vault/` is owner-managed. An active project's `vault_grants` list can name exact relative files, for example `["cards/example.md"]`. The grant allows direct `docs_read` only. The vault is excluded from normal indexing and mirroring. Keep the default access guards enabled. Use a case-sensitive document filesystem.
+- Scope bots to projects. For isolated projects, explicitly review `lead_bot` and `allow_read_from`. An unscoped bot is a privileged identity. Keep it outside shared client profiles.
+- Fully isolated documents are excluded from semantic indexing. Standard isolated documents may reach configured embedding services. Use trusted services. Rebuild indexes when permissions change.
+- docs-wiki is opt-in. It rejects restricted sources, masks common email and user-path patterns and checks for sensitive markers before generation and display. These checks have limits. Select only material approved for the model and owner audience. Derived text can be wrong. Check the source before relying on it. Disabling the module hides the reader. Existing state and backups require separate retention management.

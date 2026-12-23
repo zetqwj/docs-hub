@@ -6,6 +6,8 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from docs_hub_mcp.transport import open_gateway
 from typing import Any, Mapping
 
 from docs_hub_mcp.detector import WorkspacePointer
@@ -98,7 +100,7 @@ def http_dispatch_list(client: Any, params: Mapping[str, Any], token: str) -> di
     )
     timeout = client.timeout_for("dispatch_list")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_gateway(req, timeout=timeout) as resp:
             raw_text = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         err_body = ""

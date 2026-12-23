@@ -6,6 +6,8 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from docs_hub_mcp.transport import open_gateway
 from typing import Any, Mapping
 
 from docs_hub_mcp.detector import WorkspacePointer
@@ -28,6 +30,9 @@ SEMANTIC_TOOL_DEFS: tuple[dict[str, Any], ...] = (
                 "query": {"type": "string", "description": "Natural-language concept or meaning query."},
                 "target": {"type": "string", "description": "Optional project slug or '_shared' to narrow scope."},
                 "doc_type": {"type": "string", "description": "Optional doc_type filter (e.g. knowhow, guide, note)."},
+                "from_date": {"type": "string", "format": "date"},
+                "to_date": {"type": "string", "format": "date"},
+                "rerank": {"type": "boolean"},
                 "include_legacy": {"type": "boolean", "default": False},
                 "include_archive": {"type": "boolean", "default": False},
                 "top_k": {"type": "integer", "minimum": 1, "maximum": 30, "default": 8},
@@ -60,11 +65,11 @@ def http_semantic_search(client: Any, params: Mapping[str, Any], token: str) -> 
 
     query_val = str(params.get("query") or params.get("q") or "").strip()
     query_pairs: list[tuple[str, str]] = [("q", query_val)] if query_val else []
-    for key in ("target", "doc_type", "top_k"):
+    for key in ("target", "doc_type", "top_k", "from_date", "to_date"):
         val = params.get(key)
         if val is not None and str(val).strip():
             query_pairs.append((key, str(val).strip()))
-    for bkey in ("include_legacy", "include_archive"):
+    for bkey in ("include_legacy", "include_archive", "rerank"):
         if bkey in params and params[bkey] is not None:
             query_pairs.append((bkey, "true" if _coerce_bool(params[bkey]) else "false"))
 
@@ -81,7 +86,7 @@ def http_semantic_search(client: Any, params: Mapping[str, Any], token: str) -> 
     )
     timeout = client.timeout_for("semantic_search")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_gateway(req, timeout=timeout) as resp:
             raw_text = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         err_body = ""

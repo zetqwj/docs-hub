@@ -101,7 +101,7 @@ class TestPrivateAuthInvariants(unittest.TestCase):
         self.assertEqual(never_ai.status_code, 403)
         self.assertEqual(never_ai.error_code, "NEVER_AI_FORBIDDEN")
 
-        # Per-bot isolation: bot:grok is still locked!
+        # Per-bot isolation: bot:helper_a is still locked!
         other_bot = svc.docs_read(self.env.bot2_principal, {"target": "_private", "path": "journal.md"})
         self.assertEqual(other_bot.status_code, 403)
         self.assertEqual(other_bot.error_code, "PRIVATE_NOTES_LOCKED")

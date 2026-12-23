@@ -95,6 +95,9 @@ class KnowledgeGuard:
         if not incoming_meta and req.incoming_meta:
             incoming_meta = dict(req.incoming_meta)
 
+        from urllib.parse import unquote
+        if "_shared/_vault" in unquote(markdown).casefold():
+            return GuardDecision.deny(403, "VAULT_REFERENCE", "Cannot reference the vault")
         if find_private_notes_refs(incoming_meta, body):
             return GuardDecision.deny(
                 403,

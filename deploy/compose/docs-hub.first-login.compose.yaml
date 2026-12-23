@@ -47,7 +47,7 @@ services:
         max-file: "3"
 
   docs-gateway:
-    image: docs-hub-gateway:0.1.0
+    image: docs-hub-gateway:0.2.0
     build:
       context: ../../gateway
     container_name: docs-gateway
@@ -69,6 +69,11 @@ services:
       DOCS_ROOT: "/data/docs"
       INBOX_ROOT: "/data/inbox"
       STATE_DIR: "/data/state"
+      DOCS_WIKI_CONFIG: "${DOCS_WIKI_CONFIG:-}"
+      DOCS_HUB_SEARCH_WEIGHTS: "${DOCS_HUB_SEARCH_WEIGHTS:-}"
+      DOCS_HUB_AUDIT_DAYS: "${DOCS_HUB_AUDIT_DAYS:-0}"
+      DOCS_HUB_AUDIT_FIELDS: "${DOCS_HUB_AUDIT_FIELDS:-action,status}"
+      DOCS_HUB_USAGE: "${DOCS_HUB_USAGE:-false}"
       API_PORT: "8780"
       OWNER_UI_HOST: "127.0.0.1"
       OWNER_UI_PORT: "8781"

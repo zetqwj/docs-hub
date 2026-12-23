@@ -318,10 +318,10 @@ class TestDocsPatch(unittest.TestCase):
         self.assertEqual(r_arch.status_code, 403)
         self.assertEqual(r_arch.error_code, "ARCHIVE_READONLY")
 
-        bot2_doc = self.env.storage.write_text("_bots/grok/notes/memo.md", "# Grok\nNote\n")
+        bot2_doc = self.env.storage.write_text("_bots/helper_a/notes/memo.md", "# Helper A\nNote\n")
         r_botpeer = svc.docs_patch(
             self.env.bot_principal,
-            {"target": "_bots/grok", "path": "notes/memo.md", "expected_sha256": bot2_doc.sha256, "old_text": "Note", "new_text": "Edited"},
+            {"target": "_bots/helper_a", "path": "notes/memo.md", "expected_sha256": bot2_doc.sha256, "old_text": "Note", "new_text": "Edited"},
         )
         self.assertEqual(r_botpeer.status_code, 403)
         self.assertEqual(r_botpeer.error_code, "BOT_PEER_WRITE_FORBIDDEN")

@@ -147,13 +147,13 @@ class GatewayClientTests(unittest.TestCase):
             self.assertEqual(default_client.timeout_for(heavy), 60.0)
 
         seen_timeouts: list[float] = []
-        orig_urlopen = __import__("urllib.request").request.urlopen
+        from docs_hub_mcp.transport import open_gateway as orig_urlopen
 
         def _spy_urlopen(req: Any, timeout: float = 0.0) -> Any:
             seen_timeouts.append(timeout)
             return orig_urlopen(req, timeout=timeout)
 
-        with mock.patch("urllib.request.urlopen", side_effect=_spy_urlopen):
+        with mock.patch("docs_hub_mcp.client.open_gateway", side_effect=_spy_urlopen):
             default_client.call_tool("docs_read", {"target": "hub-ops", "path": "a.md"}, "tok-1")
             default_client.call_tool("asset_fetch", {"target": "hub-ops"}, "tok-1")
             default_client.call_tool("asset_upload", {"target": "hub-ops"}, "tok-1")

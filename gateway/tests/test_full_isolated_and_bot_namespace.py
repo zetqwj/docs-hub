@@ -41,8 +41,8 @@ class TestFullIsolatedAndBotNamespace(unittest.TestCase):
         )
         self.vault_principal = Principal("project:vault-x", "project", "vault-x", "vault")
         self.owner_principal = Principal("owner:self", "owner", token_role="owner")
-        self.grok_principal = Principal("bot:assistant-a", "bot")
-        self.duet_principal = Principal("bot:assistant-b", "bot")
+        self.helper_a_principal = Principal("bot:assistant-a", "bot")
+        self.helper_b_principal = Principal("bot:assistant-b", "bot")
 
         self.env.storage.write_text(
             "projects/alpha/guides/intro.md",
@@ -92,7 +92,7 @@ class TestFullIsolatedAndBotNamespace(unittest.TestCase):
         svc = self.env.service
         blocked_principals = (
             self.env.bot_principal,
-            self.grok_principal,
+            self.helper_a_principal,
             self.env.infra_principal,
             self.env.peer_principal,
             self.env.alpha_principal,  # parent_project of vault-x!
@@ -153,20 +153,20 @@ class TestFullIsolatedAndBotNamespace(unittest.TestCase):
     def test_isolated_allows_bot_read_create_append_but_blocks_peer_and_infra(self) -> None:
         svc = self.env.service
         self.assertEqual(
-            svc.docs_read(self.grok_principal, {"target": "corp-isolated-a", "path": "guides/intro.md"}).status_code,
+            svc.docs_read(self.helper_a_principal, {"target": "corp-isolated-a", "path": "guides/intro.md"}).status_code,
             200,
         )
-        s_bot = svc.docs_search(self.grok_principal, {"query": "IsolatedNeedle"})
+        s_bot = svc.docs_search(self.helper_a_principal, {"query": "IsolatedNeedle"})
         self.assertEqual(s_bot.data["count"], 1)
         self.assertEqual(
             svc.docs_create(
-                self.grok_principal,
+                self.helper_a_principal,
                 {"target": "corp-isolated-a", "path": "notes/bot_note.md", "markdown": "# Bot Note\n"},
             ).status_code,
             201,
         )
         upd_bot = svc.docs_update(
-            self.grok_principal,
+            self.helper_a_principal,
             {"target": "corp-isolated-a", "path": "guides/intro.md", "markdown": "# No\n"},
         )
         self.assertEqual(upd_bot.status_code, 403)
@@ -183,39 +183,39 @@ class TestFullIsolatedAndBotNamespace(unittest.TestCase):
     def test_bot_namespace_own_read_write_and_cross_bot_write_isolation(self) -> None:
         svc = self.env.service
         self.assertEqual(
-            svc.docs_read(self.grok_principal, {"target": "_bots/assistant-a", "path": "guides/intro.md"}).status_code,
+            svc.docs_read(self.helper_a_principal, {"target": "_bots/assistant-a", "path": "guides/intro.md"}).status_code,
             200,
         )
         self.assertEqual(
-            svc.docs_tree(self.grok_principal, {"target": "_bots/assistant-a"}).status_code,
+            svc.docs_tree(self.helper_a_principal, {"target": "_bots/assistant-a"}).status_code,
             200,
         )
         self.assertEqual(
             svc.docs_create(
-                self.grok_principal,
+                self.helper_a_principal,
                 {"target": "_bots/assistant-a", "path": "notes/memo.md", "markdown": "# Memo\n"},
             ).status_code,
             201,
         )
         self.assertEqual(
             svc.docs_update(
-                self.grok_principal,
+                self.helper_a_principal,
                 {"target": "_bots/assistant-a", "path": "notes/memo.md", "markdown": "# Memo v2\n"},
             ).status_code,
             200,
         )
 
         self.assertEqual(
-            svc.docs_read(self.grok_principal, {"target": "_bots/curator", "path": "guides/intro.md"}).status_code,
+            svc.docs_read(self.helper_a_principal, {"target": "_bots/curator", "path": "guides/intro.md"}).status_code,
             200,
         )
         for bad in (
             svc.docs_create(
-                self.grok_principal,
+                self.helper_a_principal,
                 {"target": "_bots/curator", "path": "notes/hijack.md", "markdown": "# No\n"},
             ),
             svc.docs_update(
-                self.grok_principal,
+                self.helper_a_principal,
                 {"target": "_bots/curator", "path": "guides/intro.md", "markdown": "# Tamper\n"},
             ),
         ):

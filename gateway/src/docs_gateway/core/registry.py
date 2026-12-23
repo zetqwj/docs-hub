@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from docs_gateway.core.registry_options import RegistryError, validate_options
+
 TOP_AREAS = frozenset({
     "_shared", "_bots", "_private", "_ops", "projects", "teams", "clients", "_archive",
 })
@@ -19,10 +21,6 @@ OWNER_SCOPE_TO_PREFIX = {
 }
 
 VALID_VISIBILITIES = frozenset({"shared", "isolated", "full_isolated"})
-
-
-class RegistryError(ValueError):
-    """Base error for project registry validation."""
 
 
 class CycleError(RegistryError):
@@ -47,13 +45,13 @@ class ProjectRecord:
     lead_bot: str | None = None
     allow_read_from: tuple[str, ...] = ()
     host_id: str | None = None
+    vault_grants: tuple[str, ...] = ()
+    common_write: bool = False
     overview: str = "README.md"
 
     def __post_init__(self) -> None:
-        path = self.overview
-        if (not isinstance(path, str) or not path.endswith(".md")
-                or set(path.split("/")) & {"", ".", "..", ".git"} or "\\" in path):
-            raise RegistryError("overview must be a project-relative Markdown path")
+        validate_options(self)
+        self.vault_grants = tuple(self.vault_grants)
         self.corp = str(self.corp).strip() if self.corp and str(self.corp).strip() else None
         self.lead_bot = str(self.lead_bot).strip() if self.lead_bot and str(self.lead_bot).strip() else None
         self.host_id = str(self.host_id).strip() if self.host_id and str(self.host_id).strip() else None
@@ -69,8 +67,10 @@ class ProjectRecord:
     def normalized_root(self) -> str:
         return self.root_path.strip("/")
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, persist: bool = False) -> dict[str, Any]:
         data = asdict(self)
+        if not persist:
+            data.pop("vault_grants", None)
         data["allow_read_from"] = list(self.allow_read_from)
         for opt_key in ("corp", "lead_bot", "host_id"):
             if data.get(opt_key) is None:
@@ -97,6 +97,7 @@ class ProjectRecord:
             raise RegistryError(f"allow_read_from for {slug} must be a list of project slugs")
         return cls(
             project=slug,
+            vault_grants=data.get("vault_grants", ()), common_write=data.get("common_write", False),
             overview=data.get("overview", "README.md"),
             root_path=root,
             owner_scope=str(data.get("owner_scope", "personal")),
@@ -157,7 +158,7 @@ class ProjectRegistry:
         target.parent.mkdir(parents=True, exist_ok=True)
         payload: dict[str, Any] = {
             "schema_version": "docs-hub-registry.v1",
-            "projects": [rec.to_dict() for rec in self.all_projects()],
+            "projects": [rec.to_dict(persist=True) for rec in self.all_projects()],
         }
         if self.planned_roots:
             payload["planned_roots"] = list(self.planned_roots)

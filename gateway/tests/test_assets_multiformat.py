@@ -62,9 +62,9 @@ class TestAssetsMultiformat(unittest.TestCase):
         self.vault_principal = Principal("project:vault", "project", "vault", "vault")
         self.vault_token = self.env.tokens.issue_token(self.vault_principal)
         self.curator_bot = Principal("bot:curator", "bot", "curator", "bots")
-        self.grok_bot = Principal("bot:assistant-a", "bot", "assistant-a", "bots")
+        self.helper_a_bot = Principal("bot:assistant-a", "bot", "assistant-a", "bots")
         self.curator_token = self.env.tokens.issue_token(self.curator_bot)
-        self.grok_token = self.env.tokens.issue_token(self.grok_bot)
+        self.helper_a_token = self.env.tokens.issue_token(self.helper_a_bot)
 
         self.env.storage.write_text(
             "projects/alpha/guides/intro.md",

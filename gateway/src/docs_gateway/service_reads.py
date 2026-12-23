@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from docs_gateway.core.document_views import document_view
+from docs_gateway.guards.spaces_vault import normalize_scope_path, is_vault_path
+from docs_gateway.core.date_filter import parse_date_range
 from docs_gateway.core.auth import Principal
 from docs_gateway.core.graph_colors import build_project_graph
 from docs_gateway.guards.base import GuardRequest
@@ -17,14 +20,21 @@ def handle_docs_search(
 ) -> ServiceResponse:
     from docs_gateway.service import ServiceResponse
 
+    from_date, to_date, date_err = parse_date_range(payload.get("from_date"), payload.get("to_date"))
+    if date_err is not None:
+        return ServiceResponse(400, False, error_code="INVALID_DATE_RANGE", message=date_err)
+
     ctx = svc.make_ctx()
     raw_scope = payload.get("scope")
     if raw_scope in (None, "", "current"):
-        effective_scope = str(payload.get("project") or "")
+        effective_scope = str(payload.get("project") or payload.get("target") or "")
     elif raw_scope == "all":
         effective_scope = ""
     else:
         effective_scope = str(raw_scope)
+    effective_scope, scope_err = normalize_scope_path(effective_scope)
+    if scope_err is not None:
+        return ServiceResponse(400, False, error_code="INVALID_PATH", message=scope_err)
 
     req = GuardRequest(
         action="docs_search", principal=principal, target=effective_scope, payload=payload
@@ -51,6 +61,8 @@ def handle_docs_search(
         pattern_tags=payload.get("pattern_tags"),
         include_archive=include_archive,
         include_legacy=include_legacy,
+        from_date=from_date,
+        to_date=to_date,
         visibility_filter=svc.visibility_filter(principal),
         limit=int(payload.get("limit", 50)),
     )
@@ -113,7 +125,7 @@ def handle_docs_tree(
     from docs_gateway.service import ServiceResponse
 
     target, prefix = str(payload.get("target") or ""), str(payload.get("prefix") or "")
-    rel_prefix = svc.resolve_doc_path(target, prefix) if (target or prefix) else ""
+    rel_prefix = svc.resolve_doc_path(target, prefix, prefix=True) if (target or prefix) else ""
     decision = svc.guard_chain.evaluate(
         GuardRequest(action="docs_tree", principal=principal, target=target, rel_path=rel_prefix, payload=payload),
         svc.make_ctx(),
@@ -135,17 +147,17 @@ def handle_docs_tree(
 
 
 def handle_docs_read(
-    svc: DocsGatewayService, principal: Principal, payload: dict[str, Any]
+    svc: DocsGatewayService, principal: Principal, payload: dict[str, Any], *, count_view: bool = True
 ) -> ServiceResponse:
     from docs_gateway.service import ServiceResponse
 
     target = str(payload.get("target") or "")
     rel_path = svc.resolve_doc_path(target, payload.get("path"))
-    existing_meta = svc.storage.read_document(rel_path).meta if svc.storage.exists(rel_path) else {}
+    doc = svc.storage.read_document(rel_path) if svc.storage.exists(rel_path) else None
     decision = svc.guard_chain.evaluate(
         GuardRequest(
             action="docs_read", principal=principal, target=target,
-            rel_path=rel_path, payload=payload, document_meta=existing_meta,
+            rel_path=rel_path, payload=payload, document_meta=doc.meta if doc else {},
         ),
         svc.make_ctx(),
     )
@@ -153,13 +165,22 @@ def handle_docs_read(
         return ServiceResponse(
             decision.status_code, False, error_code=decision.code, message=decision.message, extra=decision.extra
         )
-    if not svc.storage.exists(rel_path):
+    if doc is None:
         return ServiceResponse(404, False, error_code="NOT_FOUND", message=f"Document not found: {rel_path}")
-    doc = svc.storage.read_document(rel_path)
-    if principal.token_role not in ("mirror", "sync") and not svc.visibility_filter(principal)(doc.rel_path, doc.meta):
+    if (
+        principal.token_role not in ("mirror", "sync")
+        and not is_vault_path(doc.rel_path)
+        and not svc.visibility_filter(principal)(doc.rel_path, doc.meta)
+    ):
         return ServiceResponse(
             403, False, error_code="DISPATCH_ACCESS_FORBIDDEN", message=f"Not authorized to read document: {rel_path}"
         )
-    return ServiceResponse(
-        200, True, {"rel_path": doc.rel_path, "meta": doc.meta, "body": doc.body, "raw": doc.raw, "sha256": doc.sha256}
-    )
+    try:
+        data = document_view(doc, payload)
+        if count_view:
+            svc.activity.note_view(principal, doc, data)
+        return ServiceResponse(200, True, data)
+    except ValueError as exc:
+        return ServiceResponse(400, False, error_code="INVALID_ARGUMENT", message=str(exc))
+    except LookupError as exc:
+        return ServiceResponse(404, False, error_code="HEADING_NOT_FOUND", message=str(exc))

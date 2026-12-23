@@ -10,6 +10,8 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from docs_hub_mcp.transport import open_gateway
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -95,7 +97,7 @@ def _open_http_or_raise(
     from docs_hub_mcp.client import GatewayError, _translate_http_error
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as resp:
+        with open_gateway(request, timeout=timeout) as resp:
             raw = resp.read()
             headers = {k.lower(): v for k, v in resp.headers.items()}
             return raw, headers

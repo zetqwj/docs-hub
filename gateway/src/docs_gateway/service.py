@@ -15,6 +15,7 @@ from docs_gateway.adapters.semantic_queue import SemanticIndexQueue, disabled_se
 from docs_gateway.adapters.siyuan_queue import SiYuanMirrorQueue, disabled_queue_stats
 from docs_gateway.adapters.siyuan_sync import SiYuanSyncAdapter
 from docs_gateway.core.assets import AssetStore
+from docs_gateway.core.document_path import resolve_path
 from docs_gateway.core.auth import Principal, TokenRegistry
 from docs_gateway.core.inbox import InboxStore
 from docs_gateway.core.private_store import PrivateAuthStore
@@ -95,6 +96,8 @@ class DocsGatewayService:
         self.approval_base_url = approval_base_url.rstrip("/")
         self.assets = AssetStore(storage, registry, clock=self.clock, max_asset_bytes=max_asset_bytes)
         self.inbox = InboxStore(inbox_root)
+        from docs_gateway.activity import Activity
+        self.activity = Activity(self)
         self.lint = DocumentLint(storage, registry, clock=self.clock)
 
     def make_ctx(self) -> GuardContext:
@@ -107,15 +110,8 @@ class DocsGatewayService:
             approval_base_url=self.approval_base_url,
         )
 
-    def resolve_doc_path(self, target: str | None, path: str | None) -> str:
-        raw_path = (path or "").strip("/")
-        if raw_path and raw_path.split("/", 1)[0] in TOP_AREAS:
-            return self.storage.normalize_rel_path(raw_path)
-        if not target:
-            return self.storage.normalize_rel_path(raw_path)
-        root = self.registry.resolve_target_root(target)
-        joined = f"{root}/{raw_path}" if raw_path else root
-        return self.storage.normalize_rel_path(joined)
+    def resolve_doc_path(self, target, path, *, prefix=False):
+        return resolve_path(self.storage, self.registry, target, path, prefix=prefix)
 
     def visibility_filter(self, principal: Principal) -> Callable[[str, dict[str, Any]], bool]:
         rbac_guard = self.guard_chain.get_guard("guard_rbac")
@@ -140,6 +136,8 @@ class DocsGatewayService:
         return _allow
 
     def sync_after_write(self, rel_path: str, *, refresh_indexes: bool = False) -> str:
+        if rel_path.startswith("_shared/_vault/"):
+            return "disabled"
         self.indexer.index_document(rel_path)
         if self.semantic_queue is not None:
             self.semantic_queue.enqueue(rel_path)
@@ -179,6 +177,7 @@ class DocsGatewayService:
         self, tool: str, principal: Principal, payload: dict[str, Any]
     ) -> ServiceResponse:
         handlers = {
+            **self.activity.handlers,
             "docs_search": self.docs_search, "docs_graph": self.docs_graph,
             "docs_tree": self.docs_tree, "docs_read": self.docs_read,
             "docs_create": self.docs_create, "docs_update": self.docs_update,
@@ -205,7 +204,8 @@ class DocsGatewayService:
     def docs_search(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_search(self, principal, payload)
     def docs_graph(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_graph(self, principal, payload)
     def docs_tree(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_tree(self, principal, payload)
-    def docs_read(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_read(self, principal, payload)
+    def docs_read(self, principal: Principal, payload: dict[str, Any], *, count_view=True) -> ServiceResponse:
+        return handle_docs_read(self, principal, payload, count_view=count_view)
     def docs_create(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_create(self, principal, payload)
     def docs_update(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_update(self, principal, payload)
     def docs_patch(self, principal: Principal, payload: dict[str, Any]) -> ServiceResponse: return handle_docs_patch(self, principal, payload)

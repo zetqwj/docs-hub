@@ -152,7 +152,8 @@ class SiYuanSyncAdapter:
         if not hasattr(self.client, "list_docs") or not hasattr(self.client, "update_doc_body"):
             return 0
         with self._sync_lock:
-            leaf_hpaths = {self._split_notebook_path(r)[1] for r in self.storage.list_files(notebook, suffix=".md")}
+            leaf_hpaths = {self._split_notebook_path(r)[1] for r in self.storage.list_files(notebook, suffix=".md")
+                           if not r.startswith("_shared/_vault/")}
             count = sync_notebook_folder_indexes(self.client, notebook, existing_leaf_hpaths=leaf_hpaths, readonly=(notebook != "_private"))
             self._wiki_map_cache = None
             return count
@@ -163,6 +164,8 @@ class SiYuanSyncAdapter:
         """Immediate sync from Track A to SiYuan (readonly + graph refs for non-private areas)."""
         with self._sync_lock:
             doc = self.storage.read_document(rel_path)
+            if doc.rel_path.startswith("_shared/_vault/"):
+                return SyncResult(doc.rel_path, "disabled", "")
             notebook, doc_path = self._split_notebook_path(doc.rel_path)
             is_private = notebook == "_private"
             state = self._get_state(doc.rel_path)

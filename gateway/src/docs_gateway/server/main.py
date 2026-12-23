@@ -179,6 +179,8 @@ def main() -> None:
         service.siyuan_queue.start()
     if service.semantic_queue is not None:
         service.semantic_queue.start()
+    from docs_gateway.wiki.compiler import start as start_wiki
+    start_wiki(service, stop_event)
     start_siyuan_private_poller(service, stop_event, read_poll_interval_seconds())
     t_api = threading.Thread(target=api_server.serve_forever, daemon=True)
     t_ui = threading.Thread(target=ui_server.serve_forever, daemon=True)

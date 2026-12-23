@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from docs_gateway.core.conflict import build_conflict_details
+
 from typing import TYPE_CHECKING, Any
 
 from docs_gateway.core.auth import Principal
@@ -101,7 +103,9 @@ def _edit(
         if expected and str(expected).strip() != current.sha256:
             return ServiceResponse(
                 409, False, error_code="SHA256_MISMATCH", message="Document changed concurrently",
-                extra={"actual_sha256": current.sha256},
+                extra={"actual_sha256": current.sha256, "conflict_details": build_conflict_details(
+                    rel, str(expected), current, proposed_markdown=markdown,
+                )},
             )
         doc = svc.storage.write_text(rel, markdown, commit_message=f"{action}: {rel}")
     data = {"rel_path": rel, "sha256": doc.sha256, "siyuan_sync": svc.sync_after_write(rel)}

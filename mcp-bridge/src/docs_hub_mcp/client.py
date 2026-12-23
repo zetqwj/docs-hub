@@ -10,6 +10,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from docs_hub_mcp.transport import open_gateway
+
 from docs_hub_mcp.token_store import redact_obj, redact_secrets
 
 GATEWAY_URL_ENV_VAR = "DOCS_HUB_GATEWAY_URL"
@@ -194,7 +196,7 @@ class GatewayClient:
         *,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         heavy_timeout_seconds: float | None = None,
-        user_agent: str = "docs-hub-mcp/0.1.0",
+        user_agent: str = "docs-hub-mcp/0.2.0",
     ) -> None:
         self.base_url = _validate_base_url(base_url)
         if timeout_seconds <= 0:
@@ -254,7 +256,7 @@ class GatewayClient:
             headers={"Authorization": f"Bearer {clean_token}", "Content-Type": "application/json; charset=utf-8", "Accept": "application/json", "User-Agent": self.user_agent},
         )
         try:
-            with urllib.request.urlopen(request, timeout=eff_timeout) as resp:
+            with open_gateway(request, timeout=eff_timeout) as resp:
                 raw_text = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
             err_body = ""

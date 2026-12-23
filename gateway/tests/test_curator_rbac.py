@@ -117,7 +117,7 @@ class TestReleaseAndCuratorRBAC(unittest.TestCase):
             )
             self.assertEqual(code_wi, 200)
             wi = json.loads(raw_wi)["data"]
-            self.assertEqual(wi["hub_version"], "0.1.0")
+            self.assertEqual(wi["hub_version"], "0.2.0")
             self.assertEqual(wi["principal_id"], "bot:curator")
 
             owner_hdr = {"Tailscale-User-Login": "owner@tailnet.local"}
@@ -192,7 +192,7 @@ class TestReleaseAndCuratorRBAC(unittest.TestCase):
             gb1 = svc.docs_update(self.assistant_a, {"target": proj, "path": "knowledge/knowhow/curator-node.md", "markdown": _knowhow(project=proj, sources=src)})
             self.assertEqual(gb1.status_code, 403)
             self.assertEqual(gb1.error_code, "DOWNSTREAM_MODIFY_FORBIDDEN")
-            gb2 = svc.docs_update(self.assistant_a, {"target": proj, "path": "legacy/knowledge/retired-node.md", "markdown": "# grok\n"})
+            gb2 = svc.docs_update(self.assistant_a, {"target": proj, "path": "legacy/knowledge/retired-node.md", "markdown": "# helper_a\n"})
             self.assertEqual(gb2.status_code, 403)
             self.assertEqual(gb2.error_code, "DOWNSTREAM_MODIFY_FORBIDDEN")
 

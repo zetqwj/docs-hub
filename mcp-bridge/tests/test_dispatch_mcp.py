@@ -1,4 +1,4 @@
-"""Standalone MCP tests for 0.1.0 Dispatch Mailbox tools (22 tools total)."""
+"""Standalone MCP tests for 0.2.0 Dispatch Mailbox tools (22 tools total)."""
 
 from __future__ import annotations
 
@@ -141,7 +141,7 @@ class TestDispatchMcpTools(unittest.TestCase):
             tl = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
             assert tl is not None
             names = {t["name"] for t in tl["result"]["tools"]}
-            self.assertEqual(len(names), 22)
+            self.assertEqual(len(names), 26)
             self.assertTrue({"dispatch_send", "dispatch_list", "dispatch_ack"}.issubset(names))
 
             r_send = mcp.handle_message(

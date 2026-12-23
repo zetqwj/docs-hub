@@ -6,6 +6,7 @@ from typing import Any
 
 from docs_gateway.core.auth import Principal
 from docs_gateway.core.registry import ProjectRecord, ProjectRegistry
+from docs_gateway.guards import spaces_vault as spaces
 from docs_gateway.guards.base import GuardContext, GuardDecision, GuardRequest
 from docs_gateway.guards.rbac_policy import (
     DEFAULT_CURATOR_BOT_PRINCIPALS,
@@ -52,6 +53,15 @@ class RBACGuard:
         if is_never_ai(req.document_meta) or is_never_ai(req.incoming_meta):
             return GuardDecision.deny(403, "NEVER_AI_FORBIDDEN", "Document marked ai_policy: never-ai is permanently blocked for all agents")
 
+        path = req.rel_path or req.target
+        if spaces.is_vault_path(path):
+            return spaces.check_vault_access(req, ctx.registry, READ_ACTIONS)
+        if spaces.is_bot_shared_path(path):
+            return spaces.check_bot_shared_access(req)
+        if spaces.is_global_shared_path(path):
+            if principal.token_role in ("mirror", "sync"):
+                return GuardDecision.deny(403, "MIRROR_TARGET_FORBIDDEN", "Shared space")
+            return spaces.check_global_shared_access(req, ctx.registry, READ_ACTIONS)
         if principal.token_role in ("mirror", "sync"):
             return self._check_mirror_principal(req, ctx.registry)
 
@@ -92,6 +102,12 @@ class RBACGuard:
         if (full_iso := deny_full_isolated(req.principal, rec)) is not None:
             return full_iso
 
+        if rec and tier == "bot" and not can_read_project(req.principal, rec, registry):
+            return GuardDecision.deny(403, "ISOLATED_PROJECT_FORBIDDEN", "No project grant")
+        if (rec and tier == "bot" and (req.principal.project or req.principal.project_group)
+                and rec.visibility == "isolated" and req.action not in READ_ACTIONS
+                and not is_own_project(req.principal, rec) and not is_lead_bot(req.principal, rec)):
+            return GuardDecision.deny(403, "PEER_WRITE_FORBIDDEN", "Read grant cannot authorize changes")
         if req.action == "docs_read" and is_dispatch_path(req.rel_path):
             if req.document_meta:
                 sender_p = str(req.document_meta.get("sender_project") or req.document_meta.get("project") or "")
@@ -239,6 +255,9 @@ class RBACGuard:
             return True
         if is_never_ai(meta):
             return False
+        special = spaces.is_special_space_visible(principal, rel_path, registry)
+        if special is not None:
+            return special
         if is_dispatch_path(rel_path):
             sender_p = str(meta.get("sender_project") or meta.get("project") or "")
             target_p = str(meta.get("target_project") or "")
@@ -248,7 +267,8 @@ class RBACGuard:
             )
         area = registry.resolve_area(rel_path)
         if area in ("_private", "_bots"):
-            return principal.tier == "bot"
+            rec = registry.resolve_project_for_path(rel_path)
+            return principal.tier == "bot" and (not rec or can_read_project(principal, rec, registry))
         if area == "_shared":
             return True
         rec = registry.resolve_project_for_path(rel_path)

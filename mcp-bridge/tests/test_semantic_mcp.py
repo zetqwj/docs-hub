@@ -1,4 +1,4 @@
-"""Standalone MCP tests for 0.1.0 Adaptive Retrieval tool (`semantic_search`)."""
+"""Standalone MCP tests for 0.2.0 Adaptive Retrieval tool (`semantic_search`)."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ class TestSemanticMcpTool(unittest.TestCase):
             tl = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
             assert tl is not None
             tools_by_name = {t["name"]: t for t in tl["result"]["tools"]}
-            self.assertEqual(len(tools_by_name), 22)
+            self.assertEqual(len(tools_by_name), 26)
             self.assertIn("semantic_search", tools_by_name)
             desc = tools_by_name["semantic_search"]["description"]
             self.assertIn("knowledge_map", desc)

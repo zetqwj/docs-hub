@@ -1,4 +1,4 @@
-"""Tests for Docs Hub 0.1.0 Branch 1: Bot-Led Workspaces & allow_read_from Collaboration."""
+"""Tests for Docs Hub 0.2.0 Branch 1: Bot-Led Workspaces & allow_read_from Collaboration."""
 
 from __future__ import annotations
 
@@ -80,8 +80,8 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
         self.inbox_root.mkdir(parents=True, exist_ok=True)
         self.env.service.inbox = InboxStore(self.inbox_root)
 
-        self.grok_bot = Principal("bot:assistant-a", "bot")
-        self.duet_bot = Principal("bot:assistant-b", "bot")
+        self.helper_a_bot = Principal("bot:assistant-a", "bot")
+        self.helper_b_bot = Principal("bot:assistant-b", "bot")
 
         # Bot-led workspace (isolated on runtime-node-a)
         self.env.registry.register(
@@ -268,7 +268,7 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
         # Runtime defense-in-depth: is_lead_bot still returns False for full_isolated
         self.assertFalse(
             is_lead_bot(
-                self.grok_bot,
+                self.helper_a_bot,
                 ProjectRecord("fi-raw", "clients/fi-raw", visibility="full_isolated", lead_bot="bot:assistant-a"),
             )
         )
@@ -286,19 +286,19 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
     def test_lead_bot_delegation_and_guards(self) -> None:
         svc = self.env.service
         r_base = svc.docs_create(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "guides/intro.md", "markdown": _md("bot-lab", "guide", "Bot Lab", "Init", visibility="isolated")},
         )
         self.assertEqual(r_base.status_code, 201, r_base.to_dict())
 
         r_head = svc.docs_create(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "README.md", "markdown": _md("bot-lab", "overview", "Head", "", visibility="isolated")},
         )
         self.assertEqual(r_head.status_code, 201, r_head.to_dict())
 
         r_ws = svc.docs_create(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "notes/plan.md", "markdown": _md("bot-lab", "workspace", "Plan", "Draft v1", visibility="isolated")},
         )
         self.assertEqual(r_ws.status_code, 201, r_ws.to_dict())
@@ -306,13 +306,13 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
 
         # Update & Patch by lead_bot -> 200
         r_upd = svc.docs_update(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "notes/plan.md", "markdown": _md("bot-lab", "workspace", "Plan", "Draft v2", visibility="isolated"), "expected_sha256": sha},
         )
         self.assertEqual(r_upd.status_code, 200, r_upd.to_dict())
 
         r_patch = svc.docs_patch(
-            self.grok_bot,
+            self.helper_a_bot,
             {
                 "target": "bot-lab",
                 "path": "notes/plan.md",
@@ -323,18 +323,18 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
         )
         self.assertEqual(r_patch.status_code, 200, r_patch.to_dict())
 
-        r_asset = svc.asset_upload(self.grok_bot, "bot-lab", filename="chart.png", data=b"\x89PNG\r\n\x1a\n1234")
+        r_asset = svc.asset_upload(self.helper_a_bot, "bot-lab", filename="chart.png", data=b"\x89PNG\r\n\x1a\n1234")
         self.assertEqual(r_asset.status_code, 201, r_asset.to_dict())
 
         r_peer_upd = svc.docs_update(
-            self.duet_bot,
+            self.helper_b_bot,
             {"target": "bot-lab", "path": "notes/plan.md", "markdown": _md("bot-lab", "workspace", "Plan", "Hijack", visibility="isolated")},
         )
         self.assertEqual(r_peer_upd.status_code, 403)
         self.assertEqual(r_peer_upd.error_code, "DOWNSTREAM_MODIFY_FORBIDDEN")
 
         r_peer_patch = svc.docs_patch(
-            self.duet_bot,
+            self.helper_b_bot,
             {"target": "bot-lab", "path": "notes/plan.md", "expected_sha256": r_patch.data["sha256"], "old_text": "Draft v3", "new_text": "Hack"},
         )
         self.assertEqual(r_peer_patch.status_code, 403)
@@ -347,7 +347,7 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
             {"target": "alpha", "path": "notes/note.md", "markdown": _md("alpha", "workspace", "Note", "Alpha")},
         )
         r_other_upd = svc.docs_update(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "alpha", "path": "notes/note.md", "markdown": _md("alpha", "workspace", "Note", "Mutated")},
         )
         self.assertEqual(r_other_upd.status_code, 403)
@@ -355,14 +355,14 @@ class BotWorkspaceAndCollabTests(unittest.TestCase):
 
         # full_isolated defense-in-depth: even though vault-secret has lead_bot=bot:assistant-a -> 403 FULL_ISOLATED_FORBIDDEN
         r_vault = svc.docs_create(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "vault-secret", "path": "notes/x.md", "markdown": _md("vault-secret", "workspace", "X", "Secret", visibility="full_isolated")},
         )
         self.assertEqual(r_vault.status_code, 403)
         self.assertEqual(r_vault.error_code, "FULL_ISOLATED_FORBIDDEN")
 
         r_gen = svc.docs_update(
-            self.grok_bot,
+            self.helper_a_bot,
             {"target": "bot-lab", "path": "knowledge/KNOWLEDGE_MAP.md", "markdown": "# Manual\n"},
         )
         self.assertEqual(r_gen.status_code, 403)

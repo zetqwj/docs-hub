@@ -77,7 +77,7 @@ def _deny_for_rec(rec: ProjectRecord, fallback_code: str = "DISPATCH_REF_FORBIDD
     return DispatchError(403, fallback_code, f"Access denied to project {rec.project}")
 
 
-def _check_target_can_read_ref(target_rec: ProjectRecord | None, ref_rec: ProjectRecord | None) -> None:
+def _check_target_can_read_ref(registry, target_rec: ProjectRecord | None, ref_rec: ProjectRecord | None) -> None:
     """Ensure the dispatch recipient is allowed to read an isolated/full_isolated reference."""
     if target_rec is None or ref_rec is None:
         return
@@ -88,7 +88,9 @@ def _check_target_can_read_ref(target_rec: ProjectRecord | None, ref_rec: Projec
     if ref_rec.visibility == "isolated":
         if (
             target_rec.project == ref_rec.project
-            or target_rec.tier in ("bot", "owner")
+            or target_rec.tier == "owner"
+            or (target_rec.tier == "bot" and can_read_project(
+                Principal("bot:" + target_rec.project, "bot", target_rec.project), ref_rec, registry))
             or ref_rec.project in target_rec.allow_read_from
         ):
             return
@@ -124,6 +126,10 @@ def validate_dispatch_uri(
                 "INVALID_DISPATCH_REF",
                 "Cannot reference _dispatch/ paths in refs; use reply_to with msg_id instead",
             )
+        if norm.startswith("_shared/_vault/") or norm.startswith("_bots/_shared/"):
+            raise DispatchError(403, "PRIVATE_REFERENCE", "Private space references cannot be forwarded")
+        if norm.startswith("_shared/common/") and target_rec and target_rec.visibility == "full_isolated":
+            raise DispatchError(403, "FULL_ISOLATED_FORBIDDEN", "Common space is unavailable")
         area = svc.registry.resolve_area(norm)
         if area == "_private" and principal.tier != "owner":
             raise DispatchError(403, "PRIVATE_NOTES_FORBIDDEN", "Dispatch refs cannot reference _private")
@@ -132,7 +138,7 @@ def validate_dispatch_uri(
         rec = svc.registry.resolve_project_for_path(norm)
         if rec is not None and not can_read_project(principal, rec, svc.registry):
             raise _deny_for_rec(rec)
-        _check_target_can_read_ref(target_rec, rec)
+        _check_target_can_read_ref(svc.registry, target_rec, rec)
         if rec is None and area == "_ops" and principal.tier not in ("bot", "infra", "owner"):
             raise DispatchError(403, "INFRA_AREA_FORBIDDEN", "_ops refs are blocked for project tier")
         cands = [norm] if norm.endswith(".md") else [norm, f"{norm}.md"]
@@ -153,7 +159,7 @@ def validate_dispatch_uri(
             raise DispatchError(400, "INVALID_DISPATCH_REF", f"Unknown asset project in URI: {uri}")
         if not can_read_project(principal, rec, svc.registry):
             raise _deny_for_rec(rec)
-        _check_target_can_read_ref(target_rec, rec)
+        _check_target_can_read_ref(svc.registry, target_rec, rec)
         try:
             svc.assets.locate_asset(rec, fname)
         except (AssetError, PathContainmentError) as exc:
@@ -163,7 +169,7 @@ def validate_dispatch_uri(
 
 
 def authorize_send(
-    principal: Principal, sender_rec: ProjectRecord | None, target_rec: ProjectRecord
+    principal: Principal, sender_rec: ProjectRecord | None, target_rec: ProjectRecord, registry
 ) -> None:
     """Enforce active-target, full_isolated, and isolated collaboration pair rules."""
     if target_rec.lifecycle == "retired" or target_rec.normalized_root().startswith("_archive"):
@@ -176,6 +182,8 @@ def authorize_send(
     if sender_rec is not None and sender_rec.visibility == "full_isolated" and sender_rec.project != target_rec.project:
         raise DispatchError(403, "FULL_ISOLATED_FORBIDDEN", f"full_isolated project {sender_rec.project} cannot dispatch externally")
     if target_rec.visibility == "isolated":
+        if principal.tier == "bot" and not can_read_project(principal, target_rec, registry):
+            raise _deny_for_rec(target_rec)
         if principal.tier in ("owner", "bot") or is_own_project(principal, target_rec):
             return
         if sender_rec is not None and (

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Mapping
 
+from docs_hub_mcp.activity import ACTIVITY_DEFS
 from docs_hub_mcp.assets import ASSET_TOOL_DEFS, ASSET_TOOL_NAMES
 from docs_hub_mcp.detector import WorkspacePointer
 from docs_hub_mcp.dispatch import DISPATCH_TOOL_DEFS, DISPATCH_TOOL_NAMES
@@ -14,14 +15,14 @@ from docs_hub_mcp.semantic import SEMANTIC_TOOL_DEFS, SEMANTIC_TOOL_NAMES
 
 TARGET_SCOPED_TOOLS = frozenset({
     "docs_tree", "docs_read", "docs_create", "docs_update", "docs_patch",
-    "docs_append", "doc_lint_run", "inbox_list",
+    "docs_append", "doc_lint_run", "inbox_list", "draft_save", "knowledge_feedback",
 })
 
 GATEWAY_TOOL_NAMES = frozenset({
     "docs_search", "docs_graph", "docs_tree", "docs_read", "docs_create",
     "docs_update", "docs_patch", "docs_append",
     "wiki_request_access", "doc_lint_run",
-}) | KNOWLEDGE_TOOL_NAMES | INBOX_GATEWAY_TOOL_NAMES
+}) | frozenset(d["name"] for d in ACTIVITY_DEFS) | KNOWLEDGE_TOOL_NAMES | INBOX_GATEWAY_TOOL_NAMES
 
 LOCAL_TOOL_NAMES = frozenset({"workspace_info"})
 ALL_TOOL_NAMES = GATEWAY_TOOL_NAMES | LOCAL_TOOL_NAMES | ASSET_TOOL_NAMES | INBOX_STREAM_TOOL_NAMES | DISPATCH_TOOL_NAMES | SEMANTIC_TOOL_NAMES
@@ -40,6 +41,8 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
                 "depends_on": {"type": "array", "items": {"type": "string"}},
                 "lifecycle": {"type": "string", "enum": ["active", "paused", "retired", "legacy"]},
                 "doc_type": {"type": "string"},
+                "from_date": {"type": "string", "format": "date"},
+                "to_date": {"type": "string", "format": "date"},
                 "pattern_tags": {"type": "array", "items": {"type": "string"}},
                 "include_archive": {"type": "boolean", "default": False},
                 "include_legacy": {"type": "boolean", "default": False},
@@ -85,7 +88,12 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "Target project slug (defaults to local .docs-hub.json project)."},
-                "path": {"type": "string", "description": "Relative document path inside the target project."},
+                "path": {"type": "string", "description": "Relative document or canonical wiki:// URI."},
+                "outline_only": {"type": "boolean"},
+                "heading": {"type": "string"},
+                "start_line": {"type": "integer", "minimum": 1},
+                "end_line": {"type": "integer", "minimum": 1},
+                "include_raw": {"type": "boolean", "description": "Include complete raw Markdown."},
             },
             "required": ["path"],
         },
@@ -179,6 +187,7 @@ TOOL_DEFINITIONS: tuple[dict[str, Any], ...] = (
         "description": "Inspect locally detected .docs-hub.json workspace pointer and token source metadata without revealing any secrets.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    *ACTIVITY_DEFS,
     *ASSET_TOOL_DEFS,
     *KNOWLEDGE_TOOL_DEFS,
     *INBOX_TOOL_DEFS,
@@ -200,7 +209,8 @@ def prepare_gateway_arguments(
     """Normalize tool arguments and auto-inject default target/project when omitted."""
     payload: dict[str, Any] = dict(arguments or {})
 
-    if tool_name in TARGET_SCOPED_TOOLS:
+    ref = payload.get("path") or payload.get("prefix") or ""
+    if tool_name in TARGET_SCOPED_TOOLS and not str(ref).startswith("wiki://"):
         if "target" not in payload or not str(payload.get("target") or "").strip():
             explicit_project = payload.get("project")
             if isinstance(explicit_project, str) and explicit_project.strip():

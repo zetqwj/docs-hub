@@ -84,9 +84,10 @@ def reindex_track_a(
             continue
 
         rec = registry.resolve_project_for_path(rel_path)
-        excluded, _ = should_exclude_document(rel_path, doc.meta, rec)
+        excluded, reason = should_exclude_document(rel_path, doc.meta, rec)
         if excluded:
-            if not skip_unchanged or rel_path in existing_hashes:
+            # Never send a new isolated path to the backend, even on forced backfills.
+            if rel_path in existing_hashes or (not skip_unchanged and reason != "full_isolated"):
                 _purge_orphaned_paths(client, [rel_path], failed_docs)
             skipped_docs += 1
             continue
@@ -94,7 +95,8 @@ def reindex_track_a(
             unchanged_docs += 1
             continue
         try:
-            chunk_count = client.upsert_document(doc, rec)
+            _, full_path = storage.resolve_safe_path(rel_path)
+            chunk_count = client.upsert_document(doc, rec, file_path=full_path)
         except Exception as exc:
             failed_docs.append({"rel_path": rel_path, "error": str(exc)})
             continue

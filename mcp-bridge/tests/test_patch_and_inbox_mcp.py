@@ -158,11 +158,11 @@ class TestMcpPatchAndInbox(unittest.TestCase):
             ws = Path(tmp)
             mcp = self._make_mcp(ws, "alpha", tok)
 
-            # 1) Exactly 22 tools exposed via tools/list (20 guide + 3 dispatch + 1 semantic_search)
+            # 1) Exactly 26 tools exposed via tools/list
             tl = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
             assert tl is not None
             tools_by_name = {t["name"]: t for t in tl["result"]["tools"]}
-            self.assertEqual(len(tools_by_name), 22)
+            self.assertEqual(len(tools_by_name), 26)
             for name in ("docs_patch", "inbox_list", "inbox_fetch"):
                 self.assertIn(name, tools_by_name)
             self.assertIn("expected_sha256", tools_by_name["docs_patch"]["inputSchema"]["required"])

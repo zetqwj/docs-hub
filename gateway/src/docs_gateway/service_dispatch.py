@@ -46,7 +46,7 @@ def _validate_send_payload(
     target_rec = svc.registry.get(target_slug)
     if target_rec is None:
         raise DispatchError(404, "NOT_FOUND", f"Unknown target project: {target_slug}")
-    authorize_send(principal, sender_rec, target_rec)
+    authorize_send(principal, sender_rec, target_rec, svc.registry)
 
     kind = str(payload.get("kind") or "handoff").strip().lower()
     if kind not in VALID_DISPATCH_KINDS:
@@ -189,6 +189,8 @@ def handle_dispatch_ack(svc: DocsGatewayService, principal: Principal, payload: 
             if custom_err is not None:
                 return ServiceResponse(custom_err.status_code, False, error_code=custom_err.code, message=str(custom_err))
             return ServiceResponse(403, False, error_code="DISPATCH_ACK_FORBIDDEN", message=f"Only target {parsed['target_project']} (or its lead_bot) may acknowledge {msg_id}")
+        if not can_see_dispatch(svc, principal, {**parsed, "rel_path": doc.rel_path}):
+            return ServiceResponse(403, False, error_code="DISPATCH_ACK_FORBIDDEN", message="Message unavailable")
         try:
             raw_ref = payload.get("ref")
             sender_rec = svc.registry.get(parsed["sender_project"])

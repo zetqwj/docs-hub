@@ -27,6 +27,7 @@ deploy/compose/data/
 
 # Workspace pointers
 .docs-hub.json
+.*-docs.json
 
 # OS / Editor
 .DS_Store
@@ -48,3 +49,14 @@ Thumbs.db
 **/compose.override.*
 **/*.local.yaml
 *.bak
+
+# Local agent instructions and workspace settings
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+.codex/
+.claude/
+.agents/
+.gemini/
+.local/
+.private/

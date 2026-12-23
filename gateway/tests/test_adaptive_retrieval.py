@@ -1,4 +1,4 @@
-"""Tests for Docs Hub 0.1.0 Adaptive Retrieval (chunker, Qdrant/TEI, queue, RBAC, reindex)."""
+"""Tests for Docs Hub 0.2.0 Adaptive Retrieval (chunker, Qdrant/TEI, queue, RBAC, reindex)."""
 
 from __future__ import annotations
 
@@ -424,7 +424,7 @@ class TestAdaptiveRetrieval(unittest.TestCase):
         self.assertTrue(self.svc.flush_semantic_queue(timeout=5.0))
         self.assertFalse(any(p["payload"]["rel_path"].endswith("vector_notes.md") for p in pts.values()))
 
-        # /healthz telemetry + 0.1.0 version banner
+        # /healthz telemetry + 0.2.0 version banner
         api = create_agent_api_server(self.svc, host="127.0.0.1", port=0)
         url = f"http://127.0.0.1:{api.server_address[1]}"
         t = threading.Thread(target=api.serve_forever, daemon=True)
@@ -433,7 +433,7 @@ class TestAdaptiveRetrieval(unittest.TestCase):
             code, hz = _http_get_json(f"{url}/healthz")
             self.assertEqual(code, 200)
             self.assertEqual(hz["hub_version"], HUB_VERSION)
-            self.assertEqual(hz["hub_version"], "0.1.0")
+            self.assertEqual(hz["hub_version"], "0.2.0")
             sq = hz["semantic_queue"]
             self.assertTrue(sq["enabled"])
             self.assertEqual(sq["collection"], "docs_hub_wiki_v1")
@@ -514,10 +514,10 @@ class TestAdaptiveRetrieval(unittest.TestCase):
             c_forb_iso, d_forb_iso = _http_get_json(f"{url}/api/v1/semantic_search?q={q}&target=corp-isolated-a", self.isolated_b_tok)
             self.assertEqual(c_forb_iso, 403, d_forb_iso)
 
-            # 6) full_isolated caller (vault-x): sees ONLY vault-x + _shared; explicit target=alpha -> 403
+            # 6) full_isolated caller (vault-x): private vectors excluded, sees only _shared; explicit target=alpha -> 403
             c_v, d_v = _http_get_json(f"{url}/api/v1/semantic_search?q={q}&top_k=20", self.vault_tok)
             self.assertEqual(c_v, 200)
-            self.assertEqual({r["project"] for r in d_v["data"]["results"]}, {"vault-x", "_shared"})
+            self.assertEqual({r["project"] for r in d_v["data"]["results"]}, {"_shared"})
             c_v_bad, _ = _http_get_json(f"{url}/api/v1/semantic_search?q={q}&target=alpha", self.vault_tok)
             self.assertEqual(c_v_bad, 403)
 

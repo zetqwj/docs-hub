@@ -8,14 +8,13 @@ import time
 from collections import OrderedDict
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
-from docs_gateway.adapters.semantic_chunker import is_static_excluded_path
+from docs_gateway.adapters.semantic_chunker import is_full_isolated, is_static_excluded_path
 from docs_gateway.adapters.semantic_qdrant import SemanticQdrantClient
+from docs_gateway.core.date_filter import DOCUMENT_TZ
 from docs_gateway.core.registry import ProjectRegistry
 from docs_gateway.core.storage import StorageCore
 
-KST = ZoneInfo("Asia/Seoul")
 LOGGER = logging.getLogger(__name__)
 
 
@@ -89,6 +88,8 @@ class SemanticIndexQueue:
         norm = rel_path.strip().lstrip("/")
         if not norm or is_static_excluded_path(norm):
             return False
+        if is_full_isolated(None, self.registry.resolve_project_for_path(norm)):
+            return False
         with self._cond:
             if self._stopping:
                 return False
@@ -153,7 +154,11 @@ class SemanticIndexQueue:
             return
         doc = self.storage.read_document(rel_path)
         rec = self.registry.resolve_project_for_path(rel_path)
-        self.client.upsert_document(doc, rec)
+        if is_full_isolated(doc.meta, rec):
+            self.client.delete_document(rel_path)
+            return
+        _, full_path = self.storage.resolve_safe_path(rel_path)
+        self.client.upsert_document(doc, rec, file_path=full_path)
 
     def _process_one(self, rel_path: str) -> None:
         for attempt in range(1, self.max_attempts + 1):
@@ -169,7 +174,7 @@ class SemanticIndexQueue:
                     "error": str(exc),
                     "attempt": attempt,
                     "max_attempts": self.max_attempts,
-                    "at": datetime.now(KST).isoformat(),
+                    "at": datetime.now(DOCUMENT_TZ).isoformat(),
                 }
                 if attempt < self.max_attempts:
                     delay = self.base_backoff_seconds * (2 ** (attempt - 1))

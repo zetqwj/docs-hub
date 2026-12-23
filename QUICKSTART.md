@@ -112,3 +112,23 @@ result = reindex_track_a(service.storage, service.registry, service.semantic_cli
 print("Indexed", result["indexed_docs"], "failed", len(result["failed_docs"]))
 PY
 ```
+
+## Optional docs-wiki
+
+After creating the sample README, restart the local Python gateway with `DOCS_WIKI_CONFIG` exported to the absolute path of [this example](examples/docs-wiki.example.json). For the Compose starter, copy the example into the mounted state directory as `wiki.json`, set `DOCS_WIKI_CONFIG=/data/state/wiki.json` and recreate the gateway. Open `/dash/wiki` through the authenticated owner interface. The example uses local excerpts and runs once on startup.
+
+Each key in `pages` starts with `articles/` or `concepts/` and a lowercase slug. Give it a title, one active shared project and 1–12 explicit Markdown paths relative to that project. A concept can have separate sources. Exact title mentions and `[[concepts/slug|label]]` links create connections. Search the library, follow backlinks or expand a source to check the excerpt against the current document.
+
+```json
+{
+  "interval_seconds": 3600,
+  "pages": {
+    "articles/garden": {"project": "garden", "title": "Garden", "sources": ["seasons/spring.md"]},
+    "concepts/pollen": {"project": "garden", "title": "Pollen", "sources": ["plants/pollen.md"]}
+  }
+}
+```
+
+Use a positive interval of at least 60 seconds for recurring compilation. To opt into generation, add top-level `endpoint` (full OpenAI-compatible chat completions URL), `model` and optional `instructions`. Supply `DOCS_WIKI_API_KEY` to the gateway process if required. The sample Compose files omit model credentials. Use a private override to supply them. Restart after editing the configuration.
+
+The model receives the title and up to 8,000 characters per source. Review content and provider policies before enabling it. Model calls may incur charges. A source change invalidates its derived page until the next successful compilation. The compiler never edits the originals.

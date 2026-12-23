@@ -25,7 +25,8 @@ def get_curator_bot_principals() -> frozenset[str]:
 
 
 def is_never_ai(meta: dict[str, Any] | None) -> bool:
-    return bool(meta and str(meta.get("ai_policy", "")).strip().lower() == "never-ai")
+    from docs_gateway.adapters.semantic_chunker import is_never_ai_metadata
+    return is_never_ai_metadata(meta)
 
 
 def is_own_project(principal: Principal, rec: ProjectRecord) -> bool:
@@ -103,6 +104,9 @@ def can_read_project(
         return False
     if target_rec.visibility == "full_isolated":
         return is_own_project(principal, target_rec)
+    if (principal.tier == "bot" and (principal.project or principal.project_group) and target_rec.visibility == "isolated"
+            and not is_own_project(principal, target_rec) and not is_lead_bot(principal, target_rec)):
+        return is_allow_read_from_grant(principal, target_rec, registry)
     area = registry.resolve_area(target_rec.normalized_root())
     if area == "_bots":
         return principal.tier == "bot"
@@ -187,6 +191,11 @@ def can_see_dispatch_participants(
             return False
     s_rec = registry.get(sender_p) if sender_p else None
     t_rec = registry.get(target_p) if target_p else None
+    if principal.tier == "bot" and (principal.project or principal.project_group) and any(
+        rec and rec.visibility == "isolated" and not can_read_project(principal, rec, registry)
+        for rec in (s_rec, t_rec)
+    ):
+        return False
     if (s_rec is not None and s_rec.visibility == "full_isolated" and not is_own_project(principal, s_rec)) or (
         t_rec is not None and t_rec.visibility == "full_isolated" and not is_own_project(principal, t_rec)
     ):

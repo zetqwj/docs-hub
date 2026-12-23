@@ -39,5 +39,5 @@ Because `TS_USERSPACE: "true"` forwards Tailnet traffic to `127.0.0.1` inside th
   - `GET https://docs-hub.<TAILNET_DOMAIN>/dash` -> `200 OK` (mobile dashboard)
   - `GET https://docs-hub.<TAILNET_DOMAIN>/` -> SiYuan UI
 - From an agent host:
-  - `GET http://docs-hub.<TAILNET_DOMAIN>:8780/healthz` -> `200 OK` with `hub_version: "0.1.0"`
+  - `GET http://docs-hub.<TAILNET_DOMAIN>:8780/healthz` -> `200 OK` with `hub_version: "0.2.0"`
   - Port `:443`, `:6806`, `:8781` -> connection refused / blocked by Tailscale ACL.

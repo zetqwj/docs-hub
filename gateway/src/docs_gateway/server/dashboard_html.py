@@ -94,7 +94,7 @@ def render_fleet_overview_html(overview: dict[str, Any]) -> str:
         f"<span class='pill {q_css}'>SiYuan queue: depth={_esc(q.get('queue_depth', 0))} "
         f"processed={_esc(q.get('processed', 0))} failed={_esc(q.get('failed', 0))}</span>"
         f"<span class='pill'>active: {_esc(len(overview.get('projects', [])))}</span>"
-        "<a class='btn-sm' href='/approve'>승인 콘솔 (/approve)</a>"
+        "<a class='btn-sm' href='/dash/wiki'>docs-wiki</a> <a class='btn-sm' href='/dash/audit'>Audit</a> <a class='btn-sm' href='/approve'>승인 콘솔 (/approve)</a>"
         "</div></header>"
         f"<section class='grid'>{cards_html}</section>"
         "</div></body></html>"

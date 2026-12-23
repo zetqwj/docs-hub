@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from docs_gateway.core.conflict import build_conflict_details
+
 from typing import TYPE_CHECKING, Any
 
 from docs_gateway.core.auth import Principal
@@ -133,14 +135,16 @@ def _commit_patch_locked(
             svc, principal, target, rel_path, payload,
             document_meta=existing_doc.meta, incoming_meta=existing_doc.meta, markdown=existing_doc.raw,
         )
-        if pre_err is not None and pre_err.status_code != 400:
+        if pre_err is not None:
             return None, pre_err
 
         if existing_doc.sha256 != expected_sha:
             return None, ServiceResponse(
                 409, False, error_code="SHA256_MISMATCH",
                 message="Document changed concurrently; expected_sha256 mismatch",
-                extra={"actual_sha256": existing_doc.sha256},
+                extra={"actual_sha256": existing_doc.sha256, "conflict_details": build_conflict_details(
+                    rel_path, expected_sha, existing_doc, edits=edits,
+                )},
             )
 
         patched_raw, apply_err = _apply_edits_in_memory(rel_path, existing_doc.raw, edits)

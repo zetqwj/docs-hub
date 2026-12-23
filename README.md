@@ -20,7 +20,9 @@ cd docs-hub
 - **Reference cards.** Create sourced concept, entity and how-to pages in the optional `knowledge/` folder. See the [sample card](skills/knowledge-example/SKILL.md).
 - **Collaboration.** Send messages with document or attachment references. Use project identities and explicit visibility settings to control access.
 - **Files.** Upload supported originals up to 200 MiB, or fetch from a separately mounted read-only inbox. The owner dashboard offers file previews, project overviews and graphs.
-- **Integrations.** Connect an MCP client to [22 tools](mcp-bridge/README.md). Optionally mirror content to SiYuan.
+- **Integrations.** Connect an MCP client to [26 stdio tools](mcp-bridge/README.md). A local HTTP/SSE profile exposes 22 tools. Optionally mirror content to SiYuan.
+- **Recovery.** Inspect an authorized conflict diff, save a private draft and reconcile changes before publishing.
+- **[docs-wiki](QUICKSTART.md#optional-docs-wiki).** Compile selected sources into linked articles and concepts. Browse references and backlinks on the owner dashboard. Start with offline excerpts or configure a trusted model.
 
 ## Repository
 
@@ -42,6 +44,7 @@ Read [Architecture](ARCHITECTURE.md) and [Security](SECURITY.md) before connecti
 (cd mcp-bridge && PYTHONPATH=src python3 -B -W error -m unittest discover -s tests)
 (cd deploy && python3 -B -W error -m unittest discover -s tests)
 python3 -B deploy/validate_deploy_bundle.py
+(cd gateway && PYTHONPATH=src:. python3 -B -m evals)
 ```
 
 [MIT license](LICENSE)
