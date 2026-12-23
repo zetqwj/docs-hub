@@ -22,7 +22,7 @@ cd docs-hub
 - **Files.** Upload supported originals up to 200 MiB, or fetch from a separately mounted read-only inbox. The owner dashboard offers file previews, project overviews and graphs.
 - **Integrations.** Connect an MCP client to [26 stdio tools](mcp-bridge/README.md). A local HTTP/SSE profile exposes 22 tools. Optionally mirror content to SiYuan.
 - **Recovery.** Inspect an authorized conflict diff, save a private draft and reconcile changes before publishing.
-- **[docs-wiki](QUICKSTART.md#optional-docs-wiki).** Compile selected sources into linked articles and concepts. Browse references and backlinks on the owner dashboard. Start with offline excerpts or configure a trusted model.
+- **[docs-wiki](QUICKSTART.md#optional-docs-wiki).** Compile selected sources into linked pages. Browse the table of contents, follow citations and backlinks, discuss a page and compare revisions in the owner reader. Start with offline excerpts or configure a trusted model.
 
 ## Repository
 

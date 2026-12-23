@@ -4,7 +4,8 @@ from __future__ import annotations
 import hashlib
 import re
 
-_LABEL_TO_CAT = {"concept": "concepts", "concepts": "concepts", "article": "articles", "articles": "articles"}
+_LABEL_TO_CAT = {"project": "projects", "projects": "projects", "idea": "ideas", "ideas": "ideas",
+                 "concept": "concepts", "concepts": "concepts", "article": "articles", "articles": "articles"}
 SLUG_RE = re.compile(r"^[\w-]+$")
 WIKILINK_RE = re.compile(r"\[\[([^\[\]\n]+)\]\]")
 _LINK = re.compile(r"\[\[(?:(\w+)[:/])?([\w-]+)(?:\|([^\[\]\n]*))?\]\]", re.IGNORECASE)

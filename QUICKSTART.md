@@ -117,17 +117,23 @@ PY
 
 After creating the sample README, restart the local Python gateway with `DOCS_WIKI_CONFIG` exported to the absolute path of [this example](examples/docs-wiki.example.json). For the Compose starter, copy the example into the mounted state directory as `wiki.json`, set `DOCS_WIKI_CONFIG=/data/state/wiki.json` and recreate the gateway. Open `/dash/wiki` through the authenticated owner interface. The example uses local excerpts and runs once on startup.
 
-Each key in `pages` starts with `articles/` or `concepts/` and a lowercase slug. Give it a title, one active shared project and 1–12 explicit Markdown paths relative to that project. A concept can have separate sources. Exact title mentions and `[[concepts/slug|label]]` links create connections. Search the library, follow backlinks or expand a source to check the excerpt against the current document.
+Each key in `pages` starts with `articles/`, `concepts/`, `projects/` or `ideas/` and a lowercase slug. Give it a title, one active shared project and 1–12 explicit Markdown paths relative to that project. A concept can have separate sources. Exact title mentions and `[[concepts/slug|label]]` links create connections. Search the library, follow backlinks or expand a source to check the excerpt against the current document.
 
 ```json
 {
   "interval_seconds": 3600,
   "pages": {
-    "articles/garden": {"project": "garden", "title": "Garden", "sources": ["seasons/spring.md"]},
+    "articles/garden": {"project": "garden", "title": "Garden", "tags": ["spring"], "sources": ["seasons/spring.md"]},
     "concepts/pollen": {"project": "garden", "title": "Pollen", "sources": ["plants/pollen.md"]}
   }
 }
 ```
+
+The reader has a Korean interface and supports light and dark themes. On the home page, search titles, body text and tags or browse by category. The article view (`본문`) builds a collapsible outline from Markdown headings and renders pipe tables and footnotes. Expand a citation for the source text or open its formatted view. Existing `/dash/wiki?page=articles/garden` links still work.
+
+- **토론** opens owner discussions. Reply to a thread or close it with a final reply. All authenticated owners share the same threads.
+- **역사** compares a compiled revision with the preceding retained revision. Up to 20 revisions per page are stored locally, starting with the first compilation using this reader.
+- **열람 이력** shows daily page views for the last 30 days in UTC when `DOCS_HUB_USAGE=true`. Counts are off by default. This setting also enables gateway usage counts.
 
 Use a positive interval of at least 60 seconds for recurring compilation. To opt into generation, add top-level `endpoint` (full OpenAI-compatible chat completions URL), `model` and optional `instructions`. Supply `DOCS_WIKI_API_KEY` to the gateway process if required. The sample Compose files omit model credentials. Use a private override to supply them. Restart after editing the configuration.
 

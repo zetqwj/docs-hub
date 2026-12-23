@@ -131,15 +131,9 @@ class OwnerUIHandler(BaseHTTPRequestHandler):
         if self._require_owner_identity(dash_route=is_dash) is None:
             return
 
-        if path == "/dash/wiki":
-            from docs_gateway.wiki.reader import render
-            wiki = getattr(self.service, "wiki", None)
-            self._send_html(200 if wiki else 404, render(wiki, parsed.query) if wiki else
-                            "<a href='/dash'>Docs Hub</a><p>docs-wiki is disabled. Set DOCS_WIKI_CONFIG to enable.</p>",
-                            extra_headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-                                           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; "
-                                                                      "form-action 'self'; frame-ancestors 'none'"})
-            return
+        if path == "/dash/wiki" or path.startswith("/dash/wiki/"):
+            from docs_gateway.wiki.routes import dispatch
+            return dispatch(self)
         if path == "/dash/audit":
             import html
             rows = html.escape(json.dumps(self.service.activity.events(), indent=2))
@@ -207,6 +201,9 @@ class OwnerUIHandler(BaseHTTPRequestHandler):
         is_dash = bool(_DASH_RE.match(path))
         if self._require_owner_identity(dash_route=is_dash) is None:
             return
+        if path == "/dash/wiki" or path.startswith("/dash/wiki/"):
+            from docs_gateway.wiki.routes import dispatch
+            return dispatch(self)
         data = self._read_body_dict()
 
         revoke_match = _REVOKE_RE.match(path)
